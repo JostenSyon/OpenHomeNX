@@ -198,8 +198,8 @@ int UI::pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates) {
         }
         // Popup overlay (non full-screen) come drawSaveMenuPopup
         dimScreen();
-        drawRect(popX, popY, POP_W, POP_H, T().panelBg);
-        drawRectOutline(popX, popY, POP_W, POP_H, T().cursor, 2);
+        drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+        drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
         drawTextCentered(i18n::get(StrKey::DevSyncPickerTitle), popX + POP_W / 2, popY + 18, T().text, fontLarge_);
         const int ROW_H = 44, listY = popY + 60;
         int vis = std::min<int>(rows, 7);
@@ -227,7 +227,7 @@ int UI::pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates) {
             label += isSwitchLocal ? " [SW]" : (c.hasLocal ? " [ROM]" : " [R36S]");
             drawText(label, popX + 28, rowY + 10, T().text, font_);
         }
-        drawTextCentered(i18n::get(StrKey::DevSyncPickerHint), popX + POP_W / 2, popY + POP_H - 24, T().textDim, fontSmall_);
+        drawHintLineCentered(i18n::get(StrKey::DevSyncPickerHint), popX + POP_W / 2, popY + POP_H - 24, T().textDim);
         SDL_RenderPresent(renderer_);
         SDL_Delay(16);
     }
@@ -279,8 +279,8 @@ int UI::pickSyncHub(const std::vector<MdnsOhnxResult>& hubs) {
             }
         }
         dimScreen();
-        drawRect(popX, popY, POP_W, POP_H, T().panelBg);
-        drawRectOutline(popX, popY, POP_W, POP_H, T().cursor, 2);
+        drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+        drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
         drawTextCentered(i18n::get(StrKey::FirstCfgChoose), popX + POP_W / 2, popY + 18, T().text, fontLarge_);
         const int listY = popY + 60;
         int vis = std::min<int>((int)hubs.size(), 5);
@@ -298,7 +298,7 @@ int UI::pickSyncHub(const std::vector<MdnsOhnxResult>& hubs) {
             }
             drawText(hubs[(size_t)idx].instance, popX + 28, rowY + 10, T().text, font_);
         }
-        drawTextCentered(i18n::get(StrKey::FirstCfgHint), popX + POP_W / 2, popY + POP_H - 24, T().textDim, fontSmall_);
+        drawHintLineCentered(i18n::get(StrKey::FirstCfgHint), popX + POP_W / 2, popY + POP_H - 24, T().textDim);
         SDL_RenderPresent(renderer_);
         SDL_Delay(16);
     }
@@ -360,8 +360,8 @@ int UI::pickRemoteSyncAction(const SyncCandidate& c) {
             }
         }
         dimScreen();
-        drawRect(popX, popY, POP_W, POP_H, T().panelBg);
-        drawRectOutline(popX, popY, POP_W, POP_H, T().cursor, 2);
+        drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+        drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
         drawTextCentered(i18n::fmt(StrKey::DevSyncActionTitle, gi.displayName), popX + POP_W / 2, popY + 18, T().text, font_);
         for (int i = 0; i < 3; i++) {
             int y = popY + 70 + i * (BTN_H + 18);
@@ -377,7 +377,7 @@ int UI::pickRemoteSyncAction(const SyncCandidate& c) {
             auto e = getTextEntry(txt, font_, fg);
             drawText(txt, BTN_X + (BTN_W - e.w) / 2, y + (BTN_H - e.h) / 2, fg, font_);
         }
-        drawTextCentered("A: scegli  B: annulla", popX + POP_W / 2, popY + POP_H - 22, T().textDim, fontSmall_);
+        drawHintLineCentered("A: scegli  B: annulla", popX + POP_W / 2, popY + POP_H - 22, T().textDim);
         SDL_RenderPresent(renderer_);
         SDL_Delay(16);
     }
@@ -489,8 +489,8 @@ bool UI::runBulkConflictScreen(std::vector<BulkItem>& items) {
             }
         }
         dimScreen();
-        drawRect(popX, popY, POP_W, POP_H, T().panelBg);
-        drawRectOutline(popX, popY, POP_W, POP_H, T().cursor, 2);
+        drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+        drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
         drawTextCentered(i18n::get(StrKey::BulkConflictTitle), popX + POP_W / 2, popY + 18, T().text, fontLarge_);
         const int listY = popY + 60;
         int vis = std::min<int>((int)rows.size(), 5);
@@ -515,7 +515,7 @@ bool UI::runBulkConflictScreen(std::vector<BulkItem>& items) {
             label += (it.conflictDir == 1) ? " [>>]" : (it.conflictDir == 2) ? " [<<]" : " [?]";
             drawText(label, popX + 28, rowY + 10, cur ? T().text : T().textDim, font_);
         }
-        drawTextCentered(i18n::get(StrKey::BulkHint), popX + POP_W / 2, popY + POP_H - 24, T().textDim, fontSmall_);
+        drawHintLineCentered(i18n::get(StrKey::BulkHint), popX + POP_W / 2, popY + POP_H - 24, T().textDim);
         SDL_RenderPresent(renderer_);
         SDL_Delay(16);
     }
@@ -567,8 +567,8 @@ int UI::pickBulkGlobal(int nConf) {
             }
         }
         dimScreen();
-        drawRect(popX, popY, POP_W, POP_H, T().panelBg);
-        drawRectOutline(popX, popY, POP_W, POP_H, T().cursor, 2);
+        drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+        drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
         drawTextCentered(i18n::get(StrKey::BulkGlobalTitle), popX + POP_W / 2, popY + 18, T().text, fontLarge_);
         drawTextCentered(bodyStr, popX + POP_W / 2, popY + 52, T().textDim, fontSmall_);
         const int listY = popY + 90;
@@ -580,7 +580,7 @@ int UI::pickBulkGlobal(int nConf) {
             }
             drawText(i18n::get(labels[i]), popX + 28, rowY + 10, T().text, font_);
         }
-        drawTextCentered(i18n::get(StrKey::BulkHint), popX + POP_W / 2, popY + POP_H - 24, T().textDim, fontSmall_);
+        drawHintLineCentered(i18n::get(StrKey::BulkHint), popX + POP_W / 2, popY + POP_H - 24, T().textDim);
         SDL_RenderPresent(renderer_);
         SDL_Delay(16);
     }

@@ -509,6 +509,12 @@ namespace StrKey {
     constexpr const char* ScraperRenameTitle = "scraper_rename_title";
     constexpr const char* ScraperRenameDone  = "scraper_rename_done";
     constexpr const char* ShowRomsNoSaveTitle = "show_roms_no_save_title";
+    constexpr const char* SearchOtherBanksTitle = "search_other_banks_title";
+    // Etichetta generica per una banca trovata fuori dalla nostra banks/:
+    // MAI il nome della cartella/app sorgente (vedi scanExternalBanksInto in
+    // bank_manager.cpp) -- solo "altra banca locale" + un numero se serve a distinguere
+    // due banche con lo stesso nome file da fonti diverse.
+    constexpr const char* BankSharedLabel = "bank_shared_label";
     constexpr const char* ShowFrlgRomsTitle = "show_frlg_roms_title";
     constexpr const char* SyncFrlgTitle = "sync_frlg_title";
     constexpr const char* SyncFrlgConfirm = "sync_frlg_confirm";

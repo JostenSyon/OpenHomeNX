@@ -347,6 +347,18 @@ private:
     std::unordered_map<uint8_t, SDL_Texture*> ballSpriteCache_;
     SDL_Texture* getBallSprite(uint8_t ballId);
 
+    // Barra hint (debloat 2026-09-28): la SAGOMA del glifo tasto (cerchio o
+    // pillola) e' disegnata una sola volta per token a 4x risoluzione su una
+    // texture render-target, poi scalata giu' con filtro lineare -- lo stesso
+    // scanline "a gradini" di drawRoundRect() usato altrove sarebbe visibile
+    // a 20px di diametro senza questo passaggio (pkHouse usa asset PNG
+    // pre-antialiasati; qui e' antialiasing via supersampling, zero asset
+    // nuovi). Il testo dentro NON serve supersamplarlo: TTF_RenderUTF8_Blended
+    // e' gia' antialiasato da FreeType, va disegnato sopra a dimensione
+    // normale con drawTextCentered().
+    std::unordered_map<std::string, SDL_Texture*> buttonGlyphCache_;
+    SDL_Texture* getButtonGlyphShapeTexture(const std::string& token, int w, int h);
+
     // Type icon cache: type ID -> texture
     std::unordered_map<uint8_t, SDL_Texture*> typeSpriteCache_;
     SDL_Texture* getTypeSprite(uint8_t typeId);
@@ -1565,6 +1577,23 @@ private:
                                      int thickness, int dashLen, int gapLen);
     void drawRoundSelect(int cx, int cy, int r, bool focused);
     void drawStatusBar(const std::string& msg);
+    // Disegna un singolo glifo tasto (cerchio per A/B/X/Y/+/-, pillola per
+    // tutto il resto: L/R/ZL/ZR/YY/combo) centrato in (cx,cy). Colori SEMPRE
+    // neutri, mai a tema (debloat 2026-09-28, ispirato a Pokémon HOME): il
+    // glifo deve restare riconoscibile a colpo d'occhio a prescindere dal
+    // tema attivo, come fa Nintendo nella propria UI di sistema. Il testo
+    // dell'azione accanto resta invece colorato a tema (T().statusText),
+    // quello e' dove si vede il tema.
+    void drawButtonGlyph(const std::string& token, int cx, int cy);
+    int buttonGlyphWidth(const std::string& token); // per il layout, prima di disegnare
+    // Nucleo condiviso da drawStatusBar() e drawHintLineCentered(): vedi il
+    // commento esteso sopra l'implementazione in ui_render.cpp.
+    int drawHintLine(const std::string& msg, int startX, int textY, int cy,
+                     SDL_Color textColor, bool measureOnly);
+    // Come drawStatusBar() ma centrata su cx invece che ancorata a sinistra
+    // (footer di popup: Impostazioni e simili, dove oggi si usa
+    // drawTextCentered() su una stringa piatta).
+    void drawHintLineCentered(const std::string& msg, int cx, int centerY, SDL_Color textColor);
     // Unico punto di verita' per il testo della status bar (prima 6 call
     // site sparsi): switch su schermo/focus/stato, stesso output di prima.
     // totalPages serve solo al selettore giochi (default = pagina unica).

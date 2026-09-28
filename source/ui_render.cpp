@@ -95,6 +95,11 @@ void UI::freeSprites() {
             SDL_DestroyTexture(tex);
     }
     typeSpriteCache_.clear();
+    for (auto& [tok, tex] : buttonGlyphCache_) {
+        if (tex)
+            SDL_DestroyTexture(tex);
+    }
+    buttonGlyphCache_.clear();
     if (iconShiny_)      { SDL_DestroyTexture(iconShiny_);      iconShiny_ = nullptr; }
     if (iconAlpha_)      { SDL_DestroyTexture(iconAlpha_);      iconAlpha_ = nullptr; }
     if (iconShinyAlpha_) { SDL_DestroyTexture(iconShinyAlpha_); iconShinyAlpha_ = nullptr; }
@@ -184,8 +189,9 @@ void UI::popupRow(int x, int rowY, int w, int rowH) {
 void UI::popupFrame(int popW, int popH, const std::string& title, int& popX, int& popY) {
     popX = (SCREEN_W - popW) / 2;
     popY = (SCREEN_H - popH) / 2;
-    drawRect(popX, popY, popW, popH, T().panelBg);
-    drawRectOutline(popX, popY, popW, popH, T().cursor, 2);
+    constexpr int POPUP_R = 16;
+    drawRoundRect(popX, popY, popW, popH, POPUP_R, T().panelBg);
+    drawRoundRectOutline(popX, popY, popW, popH, POPUP_R, T().cursor, 2);
     drawTextCentered(title, popX + popW / 2, popY + 22, T().text, font_);
 }
 
@@ -482,9 +488,162 @@ void UI::drawTextCentered(const std::string& text, int cx, int cy, SDL_Color col
     SDL_RenderCopy(renderer_, entry.tex, nullptr, &dst);
 }
 
+// Riconosce un token-tasto letterale (mai tradotto: A/B/X/Y/L/R/ZL/ZR/+/-/YY
+// restano latini in ogni lingua, verificato su it/ja) come prefisso di seg,
+// seguito da ':' (ascii) o '：' (fullwidth, usato da ja/zh/ko) -- se trova
+// un match ritorna il token e sposta after subito dopo il separatore, altrimenti
+// ritorna una stringa vuota e after resta indefinito.
+static std::string matchHintToken(const std::string& seg, size_t& after) {
+    static const std::string kTokens[] = {
+        "ZL+ZR", "ZL/ZR", "L/R", "ZL", "ZR", "YY", "A", "B", "X", "Y", "L", "R", "+", "-"
+    };
+    for (const auto& tok : kTokens) {
+        size_t tlen = tok.size();
+        if (seg.compare(0, tlen, tok) != 0) continue;
+        if (tlen < seg.size() && seg[tlen] == ':') { after = tlen + 1; return tok; }
+        if (tlen + 2 < seg.size() &&
+            (unsigned char)seg[tlen] == 0xEF && (unsigned char)seg[tlen + 1] == 0xBC &&
+            (unsigned char)seg[tlen + 2] == 0x9A) {
+            after = tlen + 3;
+            return tok;
+        }
+    }
+    return "";
+}
+
+static bool isCircleGlyphToken(const std::string& t) {
+    return t == "A" || t == "B" || t == "X" || t == "Y" || t == "+" || t == "-";
+}
+
+int UI::buttonGlyphWidth(const std::string& token) {
+    static const SDL_Color label{25, 25, 25, 255};
+    const auto& e = getTextEntry(token, fontSmall_, label);
+    if (isCircleGlyphToken(token)) return std::max(20, e.h + 8);
+    return e.w + 14;
+}
+
+// Sagoma (cerchio/pillola) di un glifo tasto, disegnata UNA volta a 4x
+// risoluzione su un render target e poi scalata giu' con filtro lineare:
+// lo stesso drawRoundRect() scanline usato altrove in app e' a bordi netti
+// ("a gradini"), invisibile su una card grande ma evidente su un'icona da
+// 20px. Supersampling = antialiasing gratis, zero asset PNG da aggiungere.
+// Cache per token: la sagoma non dipende mai dal tema (colori sempre
+// neutri, vedi il commento su drawButtonGlyph in ui.h), quindi non va mai
+// invalidata al cambio tema come textCache_ -- solo a freeSprites().
+SDL_Texture* UI::getButtonGlyphShapeTexture(const std::string& token, int w, int h) {
+    auto it = buttonGlyphCache_.find(token);
+    if (it != buttonGlyphCache_.end()) return it->second;
+
+    static const SDL_Color fill{235, 235, 235, 255};
+    static const SDL_Color outline{45, 45, 45, 220};
+    const int SS = 4;
+    int tw = w * SS, th = h * SS;
+    SDL_Texture* tex = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA8888,
+                                          SDL_TEXTUREACCESS_TARGET, tw, th);
+    if (!tex) { buttonGlyphCache_[token] = nullptr; return nullptr; }
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+
+    SDL_Texture* prevTarget = SDL_GetRenderTarget(renderer_);
+    SDL_SetRenderTarget(renderer_, tex);
+    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 0);
+    SDL_RenderClear(renderer_);
+    int r = th / 2; // cerchio se tw==th, pillola altrimenti -- stessa regola di drawButtonGlyph
+    drawRoundRect(0, 0, tw, th, r, fill);
+    drawRoundRectOutline(0, 0, tw, th, r, outline, SS);
+    SDL_SetRenderTarget(renderer_, prevTarget);
+
+    SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear);
+    buttonGlyphCache_[token] = tex;
+    return tex;
+}
+
+void UI::drawButtonGlyph(const std::string& token, int cx, int cy) {
+    static const SDL_Color label{25, 25, 25, 255};
+    const auto& e = getTextEntry(token, fontSmall_, label);
+    int w, h;
+    if (isCircleGlyphToken(token)) {
+        w = h = std::max(20, e.h + 8);
+    } else {
+        w = e.w + 14;
+        h = std::max(20, e.h + 6);
+    }
+    SDL_Texture* shape = getButtonGlyphShapeTexture(token, w, h);
+    if (shape) {
+        SDL_Rect dst{cx - w / 2, cy - h / 2, w, h};
+        SDL_RenderCopy(renderer_, shape, nullptr, &dst);
+    }
+    drawTextCentered(token, cx, cy, label, fontSmall_);
+}
+
+// Nucleo condiviso: spezza msg sulle run di 2+ spazi (il separatore che ogni
+// stringa status_*/set_footer* usa gia' tra un hint e l'altro, incluse le
+// triple-spazio di status_bank_crossgen) e per ogni segmento cerca un
+// prefisso tasto via matchHintToken(). Trovato -> glifo neutro + etichetta
+// a tema; non trovato (es. "D-Pad: Muovi", tradotto per lingua e quindi non
+// riconoscibile qui, o un separatore "|") -> disegnato come testo piatto,
+// esattamente come prima (debloat 2026-09-28: via il muro di testo, dentro
+// le icone tasto stile Pokémon HOME, senza toccare le 12 lingue). Con
+// measureOnly=true non disegna nulla, solo calcola la larghezza totale --
+// serve a drawHintLineCentered() per sapere dove far partire startX prima
+// di ridisegnare sul serio. Ritorna la x finale raggiunta.
+int UI::drawHintLine(const std::string& msg, int startX, int textY, int cy,
+                     SDL_Color textColor, bool measureOnly) {
+    const int GAP_AFTER_GLYPH = 6;
+    const int GAP_BETWEEN_HINTS = 18;
+
+    int x = startX;
+    bool first = true;
+    size_t i = 0;
+    while (i < msg.size()) {
+        while (i < msg.size() && msg[i] == ' ') i++;
+        if (i >= msg.size()) break;
+        size_t start = i;
+        while (i < msg.size() && !(msg[i] == ' ' && i + 1 < msg.size() && msg[i + 1] == ' '))
+            i++;
+        std::string seg = msg.substr(start, i - start);
+        if (seg.empty()) continue;
+
+        if (!first) x += GAP_BETWEEN_HINTS;
+        first = false;
+
+        size_t after = 0;
+        std::string tok = matchHintToken(seg, after);
+        if (!tok.empty()) {
+            std::string label = seg.substr(after);
+            while (!label.empty() && label.front() == ' ') label.erase(label.begin());
+            int gw = buttonGlyphWidth(tok);
+            if (!measureOnly) drawButtonGlyph(tok, x + gw / 2, cy);
+            x += gw + GAP_AFTER_GLYPH;
+            int lw = getTextEntry(label, fontSmall_, textColor).w;
+            if (!measureOnly) drawText(label, x, textY, textColor, fontSmall_);
+            x += lw;
+        } else {
+            int sw = getTextEntry(seg, fontSmall_, textColor).w;
+            if (!measureOnly) drawText(seg, x, textY, textColor, fontSmall_);
+            x += sw;
+        }
+    }
+    return x;
+}
+
 void UI::drawStatusBar(const std::string& msg) {
     drawRect(0, SCREEN_H - 35, SCREEN_W, 35, T().statusBarBg);
-    drawText(msg, 15, SCREEN_H - 26, T().statusText, fontSmall_);
+    const int cy = SCREEN_H - 35 / 2 - 1;
+    const int textY = SCREEN_H - 26;
+    drawHintLine(msg, 15, textY, cy, T().statusText, false);
+}
+
+// Variante centrata (footer di popup: Impostazioni, e chiunque altro
+// centri oggi la propria riga di hint con drawTextCentered): misura la
+// larghezza totale con un giro a vuoto, poi ridisegna sul serio a partire
+// da cx - larghezza/2. centerY e' l'asse verticale su cui allineare sia le
+// icone sia il testo (stessa convenzione di drawTextCentered).
+void UI::drawHintLineCentered(const std::string& msg, int cx, int centerY, SDL_Color textColor) {
+    int textH = getTextEntry("Ag", fontSmall_, textColor).h;
+    int textY = centerY - textH / 2;
+    int totalW = drawHintLine(msg, 0, textY, centerY, textColor, true);
+    drawHintLine(msg, cx - totalW / 2, textY, centerY, textColor, false);
 }
 
 std::string UI::mainViewStatus() {
@@ -1147,8 +1306,8 @@ void UI::drawDetailPopup(const Pokemon& pkm) {
     int popX = (SCREEN_W - POP_W) / 2;
     int popY = (SCREEN_H - POP_H) / 2;
 
-    drawRect(popX, popY, POP_W, POP_H, T().panelBg);
-    drawRectOutline(popX, popY, POP_W, POP_H, T().cursor, 2);
+    drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+    drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
 
     // Large sprite top-left (128 Switch, 96 su 4:3: vedi sopra)
     int sprX = popX + 20;
@@ -1415,7 +1574,7 @@ void UI::drawDetailPopup(const Pokemon& pkm) {
     drawText(techBuf2, popX + 20, popY + POP_H - 50, T().textDim, fontSmall_);
 
     // Close hint at bottom
-    drawTextCentered(i18n::get(StrKey::DetailFooter), popX + POP_W / 2, popY + POP_H - 20, T().textDim, fontSmall_);
+    drawHintLineCentered(i18n::get(StrKey::DetailFooter), popX + POP_W / 2, popY + POP_H - 20, T().textDim);
 }
 
 int UI::menuVisibleCount() const {
@@ -1561,7 +1720,7 @@ void UI::drawThemeSelectorPopup() {
         drawTextCentered(label, popX + POP_W / 2, rowY + (rowH - 4) / 2, T().text, font_);
     }
 
-    drawTextCentered(i18n::get(StrKey::ASelectBCancel), popX + POP_W / 2, popY + POP_H - 18, T().textDim, fontSmall_);
+    drawHintLineCentered(i18n::get(StrKey::ASelectBCancel), popX + POP_W / 2, popY + POP_H - 18, T().textDim);
 }
 
 void UI::drawImportSettingsPopup() {
@@ -1682,7 +1841,7 @@ void UI::drawLanguageSelectorPopup() {
         drawTextCentered(label, popX + POP_W / 2, rowY + (rowH - 4) / 2, T().text, font_);
     }
 
-    drawTextCentered(i18n::get(StrKey::ASelectBCancel), popX + POP_W / 2, popY + POP_H - 18, T().textDim, fontSmall_);
+    drawHintLineCentered(i18n::get(StrKey::ASelectBCancel), popX + POP_W / 2, popY + POP_H - 18, T().textDim);
 }
 
 void UI::drawSearchFilterPopup() {
@@ -1819,8 +1978,8 @@ void UI::drawSearchResultsPopup() {
     int popX = (SCREEN_W - POP_W) / 2;
     int popY = (SCREEN_H - POP_H) / 2;
 
-    drawRect(popX, popY, POP_W, POP_H, T().panelBg);
-    drawRectOutline(popX, popY, POP_W, POP_H, T().cursor, 2);
+    drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+    drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
 
     std::string title = i18n::fmt(StrKey::SearchResultsTitle, std::to_string(searchResults_.size()));
     drawTextCentered(title, popX + POP_W / 2, popY + 22, T().text, font_);
@@ -1983,8 +2142,8 @@ void UI::drawSpeciesListPicker() {
     int popX = (SCREEN_W - POP_W) / 2;
     int popY = (SCREEN_H - POP_H) / 2;
 
-    drawRect(popX, popY, POP_W, POP_H, T().panelBg);
-    drawRectOutline(popX, popY, POP_W, POP_H, T().cursor, 2);
+    drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+    drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
 
     char letter = 'A' + (speciesLetterCursor_ - 1);
     std::string title = i18n::fmt(StrKey::SpeciesDashLetter, std::string(1, letter));
@@ -2085,8 +2244,8 @@ void UI::drawWondercardListPopup() {
     int popX = (SCREEN_W - POP_W) / 2;
     int popY = (SCREEN_H - POP_H) / 2;
 
-    drawRect(popX, popY, POP_W, POP_H, T().panelBg);
-    drawRectOutline(popX, popY, POP_W, POP_H, T().cursor, 2);
+    drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+    drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
 
     std::string title = i18n::fmt(StrKey::WondercardsTitle, std::to_string(wcList_.size()));
     drawTextCentered(title, popX + POP_W / 2, popY + 22, T().text, font_);
@@ -2223,7 +2382,7 @@ void UI::drawGenMonListPopup() {
             drawText(buf, popX + 30, rowY + 6, T().text, fontSmall_);
         }
     }
-    drawTextCentered(i18n::get(StrKey::ASelectBCancel), popX + POP_W / 2, popY + POP_H - 18, T().textDim, fontSmall_);
+    drawHintLineCentered(i18n::get(StrKey::ASelectBCancel), popX + POP_W / 2, popY + POP_H - 18, T().textDim);
 }
 
 void UI::drawPkImportListPopup() {
@@ -2234,8 +2393,8 @@ void UI::drawPkImportListPopup() {
     int popX = (SCREEN_W - POP_W) / 2;
     int popY = (SCREEN_H - POP_H) / 2;
 
-    drawRect(popX, popY, POP_W, POP_H, T().panelBg);
-    drawRectOutline(popX, popY, POP_W, POP_H, T().cursor, 2);
+    drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+    drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
 
     std::string title = i18n::fmt(StrKey::PkImportTitle, std::to_string(pkImportList_.size()));
     drawTextCentered(title, popX + POP_W / 2, popY + 22, T().text, font_);
@@ -2451,7 +2610,7 @@ void UI::drawTradeListPopup() {
         }
     }
 
-    drawTextCentered(i18n::get(StrKey::TradeFooter), popX + POP_W / 2, popY + POP_H - 18, T().textDim, fontSmall_);
+    drawHintLineCentered(i18n::get(StrKey::TradeFooter), popX + POP_W / 2, popY + POP_H - 18, T().textDim);
 }
 
 void UI::drawLearnsetPopup() {
@@ -2467,8 +2626,8 @@ void UI::drawLearnsetPopup() {
     int popX = (SCREEN_W - POP_W) / 2;
     int popY = (SCREEN_H - POP_H) / 2;
 
-    drawRect(popX, popY, POP_W, POP_H, T().panelBg);
-    drawRectOutline(popX, popY, POP_W, POP_H, T().cursor, 2);
+    drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+    drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
 
     std::string title = i18n::fmt(StrKey::LearnsetTitle, SpeciesName::get(learnsetSpecies_));
     drawTextCentered(title, popX + POP_W / 2, popY + 22, T().text, font_);
@@ -2536,8 +2695,8 @@ void UI::drawAboutPopup() {
     int px = (SCREEN_W - POP_W) / 2;
     int py = (SCREEN_H - POP_H) / 2;
 
-    drawRect(px, py, POP_W, POP_H, T().panelBg);
-    drawRectOutline(px, py, POP_W, POP_H, T().popupBorder, 2);
+    drawRoundRect(px, py, POP_W, POP_H, 16, T().panelBg);
+    drawRoundRectOutline(px, py, POP_W, POP_H, 16, T().popupBorder, 2);
 
     int cx = px + POP_W / 2;
 #ifdef OH_LINUX
@@ -2762,8 +2921,8 @@ void UI::drawBoxViewOverlay() {
     int popY = (SCREEN_H - popH) / 2;
 
     // Popup background
-    drawRect(popX, popY, popW, popH, T().panelBg);
-    drawRectOutline(popX, popY, popW, popH, T().cursor, 2);
+    drawRoundRect(popX, popY, popW, popH, 16, T().panelBg);
+    drawRoundRectOutline(popX, popY, popW, popH, 16, T().cursor, 2);
 
     // Title
     const std::string& title2 = (boxViewPanel_ == Panel::Game)

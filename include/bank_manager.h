@@ -5,12 +5,17 @@
 #include <vector>
 
 struct BankInfo {
-    std::string name;       // filename without .bin
+    std::string name;       // filename without .bin (gia' con " — <cartella>"
+                             // in coda se external: vedi scanExternalBanksInto)
     std::string fullPath;
     int occupiedSlots;      // 0..960
     GameType game = GameType::ZA;  // which game this bank belongs to
     bool valid = true;      // false = stray .bin that isn't a real bank file
     bool crossGen = false;  // OHPKM universal-storage bank (VERSION_CROSSGEN)
+    bool external = false;  // trovata fuori dalla nostra banks/ (altra app
+                             // homebrew con lo stesso formato file, mai
+                             // nominata: solo "quello che troviamo", vedi
+                             // scanExternalBanksInto)
 };
 
 // Grouping key for the sectioned bank selector: all cross-gen banks form one
@@ -60,4 +65,13 @@ private:
     static std::string sanitizeName(const std::string& raw);
     bool migrateLegacy();    // move basePath/bank.bin -> banks/za/Default.bin (ZA only)
     void refreshAll();       // re-scan di tutte le cartelle (modo all-banks)
+    // Cerca file banca (stesso formato, verificato via Bank::isValidFile():
+    // mai un nome di app hardcoded, solo "cosa risponde al nostro magic")
+    // nelle cartelle sorelle sotto sdmc:/switch/ (o basePath equivalente),
+    // saltando la nostra. filterGame != nullptr = solo quella cartella gioco
+    // (refresh() singolo); nullptr = tutte (refreshAll()). Ogni trovata
+    // aggiunge " — <cartella sorella>" al nome per distinguerla senza un
+    // campo/etichetta in piu' da mostrare in UI. Solo file validi: niente
+    // "stray .bin" di app altrui, non e' roba nostra da segnalare come rotta.
+    void scanExternalBanksInto(std::vector<BankInfo>& out, const GameType* filterGame) const;
 };

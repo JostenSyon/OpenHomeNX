@@ -624,8 +624,8 @@ void UI::drawDeleteConfirmPopup() {
     int popX = (SCREEN_W - POP_W) / 2;
     int popY = (SCREEN_H - POP_H) / 2;
 
-    drawRect(popX, popY, POP_W, POP_H, T().panelBg);
-    drawRectOutline(popX, popY, POP_W, POP_H, T().red, 2);
+    drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+    drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().red, 2);
 
     const auto& banks = bankManager_.list();
     std::string bankName = (bankSelCursor_ >= 0 && bankSelCursor_ < (int)banks.size())

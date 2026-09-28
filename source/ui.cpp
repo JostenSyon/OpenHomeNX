@@ -977,8 +977,8 @@ void UI::showLauncherPromptPopup() {
         SDL_SetRenderDrawColor(renderer_, T().bg.r, T().bg.g, T().bg.b, 255);
         SDL_RenderClear(renderer_);
 
-        drawRect(popX, popY, POP_W, POP_H, T().panelBg);
-        drawRectOutline(popX, popY, POP_W, POP_H, T().cursor, 2);
+        drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+        drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
 
         // Piu' respiro attorno al logo (era troppo a ridosso del bordo
         // superiore) e piu' distacco prima di titolo/corpo.
@@ -1039,8 +1039,8 @@ void UI::showWorking(const std::string& msg) {
     constexpr int POP_H = 160;
     int popX = (SCREEN_W - POP_W) / 2;
     int popY = (SCREEN_H - POP_H) / 2;
-    drawRect(popX, popY, POP_W, POP_H, T().panelBg);
-    drawRectOutline(popX, popY, POP_W, POP_H, T().textDim, 2);
+    drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+    drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().textDim, 2);
 
     if (pct >= 0) {
         // "Downloading\n  45% ..." -> title / bar / stats, laid out to fit the

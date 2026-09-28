@@ -844,8 +844,8 @@ void UI::drawBackpackPopup() {
     dimScreen();
     int popX = (SCREEN_W - BP_POP_W) / 2;
     int popY = (SCREEN_H - BP_POP_H) / 2;
-    drawRect(popX, popY, BP_POP_W, BP_POP_H, T().panelBg);
-    drawRectOutline(popX, popY, BP_POP_W, BP_POP_H, T().cursor, 2);
+    drawRoundRect(popX, popY, BP_POP_W, BP_POP_H, 16, T().panelBg);
+    drawRoundRectOutline(popX, popY, BP_POP_W, BP_POP_H, 16, T().cursor, 2);
 
     std::string gname = gameDisplayNameOf(backpackGame_);
     if (gname.substr(0, 8) == "Pokemon ") gname = gname.substr(8);
@@ -1142,12 +1142,12 @@ void UI::drawBackpackPopup() {
             TTF_SetFontStyle(fontSmall_, TTF_STYLE_NORMAL);
         }
     } else if (backpackAudit_) {
-        drawTextCentered(i18n::get(StrKey::BackpackAuditFooter), popX + BP_POP_W / 2, barY + 22,
-                         T().textDim, fontSmall_);
+        drawHintLineCentered(i18n::get(StrKey::BackpackAuditFooter), popX + BP_POP_W / 2, barY + 22,
+                             T().textDim);
         return;
     }
-    drawTextCentered(i18n::get(backpackGameChosen_ ? StrKey::BackpackFooterGame : StrKey::BackpackFooter),
-                     popX + BP_POP_W / 2, popY + BP_POP_H - 20, T().textDim, fontSmall_);
+    drawHintLineCentered(i18n::get(backpackGameChosen_ ? StrKey::BackpackFooterGame : StrKey::BackpackFooter),
+                         popX + BP_POP_W / 2, popY + BP_POP_H - 20, T().textDim);
 }
 
 void UI::handleBackpackInput(const SDL_Event& event) {

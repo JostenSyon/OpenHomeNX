@@ -1,5 +1,7 @@
 #include "bank_manager.h"
 #include "path_utils.h"
+#include "settings_cfg.h"
+#include "i18n.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -103,6 +105,9 @@ void BankManager::refreshAll() {
     }
     closedir(parent);
 
+    if (Settings::searchOtherLocalBanks())
+        scanExternalBanksInto(bankList_, nullptr);
+
     // Sort by game card order then alphabetically by name
     auto gameOrder = [](GameType g) -> int {
         // Paired games share the same order index
@@ -126,6 +131,100 @@ void BankManager::refreshAll() {
         std::transform(lb.begin(), lb.end(), lb.begin(), ::tolower);
         return la < lb;
     });
+}
+
+void BankManager::scanExternalBanksInto(std::vector<BankInfo>& out, const GameType* filterGame) const {
+    // sdmc:/switch/OpenHomeNX/ -> sdmc:/switch/ (via basePath_, che finisce
+    // sempre per '/'): stessa derivazione ovunque serva risalire alla
+    // cartella genitrice degli homebrew, nessun path assoluto hardcoded.
+    std::string trimmed = basePath_;
+    if (!trimmed.empty() && trimmed.back() == '/') trimmed.pop_back();
+    size_t slash1 = trimmed.find_last_of('/');
+    if (slash1 == std::string::npos) return;
+    std::string ownFolder = trimmed.substr(slash1 + 1);
+    std::string switchDir = trimmed.substr(0, slash1 + 1);
+
+    std::unordered_map<std::string, GameType> folderToGame;
+    for (int i = 0; i < GAME_TYPE_COUNT; i++) {
+        GameType g = static_cast<GameType>(i);
+        if (filterGame && g != *filterGame) continue;
+        std::string key = bankFolderNameOf(g);
+        for (auto& c : key) c = (char)tolower((unsigned char)c);
+        folderToGame.emplace(key, g);
+    }
+    if (folderToGame.empty()) return;
+
+    DIR* switchRoot = opendir(switchDir.c_str());
+    if (!switchRoot) return;
+    struct dirent* se;
+    while ((se = readdir(switchRoot)) != nullptr) {
+        std::string sibling = se->d_name;
+        if (sibling == "." || sibling == ".." || sibling == ownFolder) continue;
+        std::string siblingDir = switchDir + sibling + "/";
+        struct stat sst;
+        if (stat(siblingDir.c_str(), &sst) != 0 || !S_ISDIR(sst.st_mode)) continue;
+
+        std::string banksParent = siblingDir + "banks/";
+        DIR* parent = opendir(banksParent.c_str());
+        if (!parent) continue;
+
+        struct dirent* pe;
+        while ((pe = readdir(parent)) != nullptr) {
+            std::string folderName = pe->d_name;
+            if (folderName == "." || folderName == "..") continue;
+            std::string dir = banksParent + folderName + "/";
+            struct stat pst;
+            if (stat(dir.c_str(), &pst) != 0 || !S_ISDIR(pst.st_mode)) continue;
+
+            std::string key = folderName;
+            for (auto& c : key) c = (char)tolower((unsigned char)c);
+            auto it = folderToGame.find(key);
+            if (it == folderToGame.end()) continue;
+            GameType g = it->second;
+
+            DIR* d = opendir(dir.c_str());
+            if (!d) continue;
+            struct dirent* entry;
+            while ((entry = readdir(d)) != nullptr) {
+                std::string name = entry->d_name;
+                if (name.size() < 5 || name.substr(name.size() - 4) != ".bin")
+                    continue;
+                std::string fullPath = dir + name;
+                // Solo file validi: mai elencare uno "stray .bin" di
+                // un'altra app come se fosse un problema nostro da segnalare.
+                if (!Bank::isValidFile(fullPath)) continue;
+
+                // Etichetta generica ("altra banca locale"), mai il nome della
+                // cartella sorgente (sibling) -- ma due fonti diverse
+                // possono avere entrambe un file chiamato es. "Default.bin",
+                // e il resto del codice identifica le banche per nome
+                // (pathFor, activeBankName_...): senza un disambiguatore la
+                // seconda diventerebbe invisibile/ambigua. Un numero si
+                // aggiunge SOLO se serve davvero, mai di default.
+                std::string base = name.substr(0, name.size() - 4) + " (" +
+                                   i18n::get(StrKey::BankSharedLabel) + ")";
+                std::string finalName = base;
+                int suffix = 2;
+                while (std::any_of(out.begin(), out.end(),
+                                    [&](const BankInfo& e) { return e.name == finalName; })) {
+                    finalName = base + " " + std::to_string(suffix++);
+                }
+
+                BankInfo info;
+                info.name = finalName;
+                info.fullPath = fullPath;
+                info.valid = true;
+                info.crossGen = Bank::isCrossGenFile(fullPath);
+                info.occupiedSlots = countOccupied(fullPath);
+                info.game = g;
+                info.external = true;
+                out.push_back(info);
+            }
+            closedir(d);
+        }
+        closedir(parent);
+    }
+    closedir(switchRoot);
 }
 
 bool BankManager::initAll(const std::string& basePath) {
@@ -180,6 +279,9 @@ void BankManager::refresh() {
         bankList_.push_back(info);
     }
     closedir(dir);
+
+    if (Settings::searchOtherLocalBanks())
+        scanExternalBanksInto(bankList_, &game_);
 
     // Sort alphabetically (case-insensitive)
     std::sort(bankList_.begin(), bankList_.end(), [](const BankInfo& a, const BankInfo& b) {

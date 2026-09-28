@@ -76,6 +76,8 @@ int boxartStyle(); // Sviluppatore -> Stile boxart: 0=Locale, 1=2D, 2=3D
 void setBoxartStyle(int v);
 bool showRomsWithoutSave(); // Sviluppatore -> Mostra ROM senza save
 void setShowRomsWithoutSave(bool v);
+bool searchOtherLocalBanks(); // Sviluppatore -> Cerca altre banche locali (default OFF)
+void setSearchOtherLocalBanks(bool v);
 bool showFrlgRoms(); // Sviluppatore -> Versioni ROM di FRLG: default OFF (nascoste se nativa)
 void setShowFrlgRoms(bool v);
 bool frlgAutoSync(); // Sviluppatore -> Auto-sync FRLG: default OFF finche' non e' provato

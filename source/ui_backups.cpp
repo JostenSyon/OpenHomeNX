@@ -97,8 +97,8 @@ void UI::drawGamePickPopup() {
     int POP_H = 50 + vis * rowH + 30;
     int popX = (SCREEN_W - POP_W) / 2;
     int popY = (SCREEN_H - POP_H) / 2;
-    drawRect(popX, popY, POP_W, POP_H, T().panelBg);
-    drawRectOutline(popX, popY, POP_W, POP_H, T().cursor, 2);
+    drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+    drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
     std::string title = std::string(gamePickTarget_ == GamePickTarget::Trade ? "Trade: " : "Save: ") +
                         i18n::get(StrKey::SelectGame);
     drawTextCentered(title, popX + POP_W / 2, popY + 22, T().text, font_);
@@ -113,7 +113,7 @@ void UI::drawGamePickPopup() {
         if (nm.substr(0, 8) == "Pokemon ") nm = nm.substr(8);
         drawTextCentered(nm, popX + POP_W / 2, rowY + (rowH - 4) / 2, T().text, font_);
     }
-    drawTextCentered(i18n::get(StrKey::ASelectBCancel), popX + POP_W / 2, popY + POP_H - 18, T().textDim, fontSmall_);
+    drawHintLineCentered(i18n::get(StrKey::ASelectBCancel), popX + POP_W / 2, popY + POP_H - 18, T().textDim);
 }
 
 std::string UI::manualBackupDir(GameType g) const {
@@ -285,7 +285,7 @@ void UI::drawBackupListPopup() {
             drawText(base, popX + 30, rowY + 6, T().text, fontSmall_);
         }
     }
-    drawTextCentered("A: restore  B: back  ZL+ZR: delete", popX + POP_W / 2, popY + POP_H - 18, T().textDim, fontSmall_);
+    drawHintLineCentered("A: restore  B: back  ZL+ZR: delete", popX + POP_W / 2, popY + POP_H - 18, T().textDim);
 }
 
 // Legge sdmc:/atmosphere/crash_reports/ (+ il vecchio fatal_errors/ come
@@ -361,7 +361,7 @@ void UI::drawCrashListPopup() {
             drawText(base, popX + 30, rowY + 6, T().text, fontSmall_);
         }
     }
-    drawTextCentered("A: send  B: back", popX + POP_W / 2, popY + POP_H - 18, T().textDim, fontSmall_);
+    drawHintLineCentered("A: send  B: back", popX + POP_W / 2, popY + POP_H - 18, T().textDim);
 }
 
 // Riusa lo stesso upload dei save (endpoint /upload-save, tetto 128MB: un
@@ -789,8 +789,8 @@ void UI::drawSaveMenuPopup() {
     int POP_H = 50 + NROWS * rowH + 30;
     int popX = (SCREEN_W - POP_W) / 2;
     int popY = (SCREEN_H - POP_H) / 2;
-    drawRect(popX, popY, POP_W, POP_H, T().panelBg);
-    drawRectOutline(popX, popY, POP_W, POP_H, T().cursor, 2);
+    drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+    drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
     std::string title = std::string("Save: ") + gameInfo(saveMenuGame_).gameTag;
     drawTextCentered(title, popX + POP_W / 2, popY + 22, T().text, font_);
     int startY = popY + 50;
@@ -801,7 +801,7 @@ void UI::drawSaveMenuPopup() {
         }
         drawTextCentered(rows[i], popX + POP_W / 2, rowY + (rowH - 4) / 2, T().text, font_);
     }
-    drawTextCentered(i18n::get(StrKey::ASelectBCancel), popX + POP_W / 2, popY + POP_H - 18, T().textDim, fontSmall_);
+    drawHintLineCentered(i18n::get(StrKey::ASelectBCancel), popX + POP_W / 2, popY + POP_H - 18, T().textDim);
 }
 
 std::vector<GameSelMenuAction> UI::gameSelMenuActions() const {
