@@ -304,6 +304,7 @@ namespace StrKey {
     constexpr const char* SetSource       = "set_source";
     constexpr const char* SetEditUrl      = "set_editurl";
     constexpr const char* SetEditUrlHdr   = "set_editurl_hdr";
+    constexpr const char* UpdateNoMdns    = "update_no_mdns";
     constexpr const char* SetDebugToggle  = "set_debugtoggle";
     constexpr const char* SetOn           = "set_on";
     constexpr const char* SetOff          = "set_off";
@@ -506,6 +507,10 @@ namespace StrKey {
     constexpr const char* ScraperBoxartStyleLocale = "scraper_boxart_style_locale";
     constexpr const char* ScraperBoxartStyle2d = "scraper_boxart_style_2d";
     constexpr const char* ScraperBoxartStyle3d = "scraper_boxart_style_3d";
+    constexpr const char* SetBoxStyle          = "set_box_style";
+    constexpr const char* BoxStyleClassic      = "box_style_classic";
+    constexpr const char* BoxStyleRetro        = "box_style_retro";
+    constexpr const char* BoxStyleGallery      = "box_style_gallery";
     constexpr const char* ScraperRenameTitle = "scraper_rename_title";
     constexpr const char* ScraperRenameDone  = "scraper_rename_done";
     constexpr const char* ShowRomsNoSaveTitle = "show_roms_no_save_title";
@@ -580,6 +585,13 @@ namespace StrKey {
     // Prima config: server rilevato a boot.
     // Bulk F3: sincronizza tutto + conflitti bloccanti.
     constexpr const char* BulkEntry            = "bulk_entry";
+    constexpr const char* BulkEntryN           = "bulk_entry_n";
+    constexpr const char* SyncStateRunning     = "sync_state_running";
+    constexpr const char* SyncStateConnecting  = "sync_state_connecting";
+    constexpr const char* SyncStateChecking    = "sync_state_checking";
+    constexpr const char* SyncStateOk          = "sync_state_ok";
+    constexpr const char* SyncStatePending     = "sync_state_pending";
+    constexpr const char* SyncStateConflict    = "sync_state_conflict";
     constexpr const char* BulkGlobalTitle      = "bulk_global_title";
     constexpr const char* BulkGlobalBody       = "bulk_global_body";
     constexpr const char* BulkSendAll          = "bulk_send_all";

@@ -215,7 +215,7 @@
     "box_view_left": "Cajas del banco izquierdo",
     "box_view_save": "Cajas de guardado",
     "box_view_bank": "Cajas del banco",
-    "box_view_footer_rename": "A: Ir a caja  Y: Renombrar  B: Cancelar  D-Pad: Navegar",
+    "box_view_footer_rename": "A: Ir a caja  Y: Renombrar  B: Cancelar  D-Pad: Navegar  L/R: Fondo",
     "box_view_footer": "A: Ir a caja  B: Cancelar  D-Pad: Navegar",
     "status_main": "D-Pad: Mover  L/R: Caja  A: Coger/Soltar  Y: Seleccionar  YY: Todo  B: Cancelar  X: Detalle",
     "status_search": "Busqueda: {0} resultados  |  B: Borrar  +: Menu",
@@ -285,5 +285,9 @@
     "scraper_rename_done": "ROMs renombradas: {0}/{1}.",
     "scraper_boxart_style_locale": "Local",
     "scraper_boxart_style_2d": "2D",
-    "scraper_boxart_style_3d": "3D"
+    "scraper_boxart_style_3d": "3D",
+    "set_box_style": "Estilo de caja",
+    "box_style_classic": "Clasico",
+    "box_style_retro": "Retro",
+    "box_style_gallery": "Galeria"
 }

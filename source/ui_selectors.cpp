@@ -1623,6 +1623,33 @@ void UI::drawGameSelectorFrame() {
                 SDL_Rect sdst = {slx, 36, 32, 32};
                 SDL_RenderCopyEx(renderer_, sic, nullptr, &sdst, angle, nullptr, SDL_FLIP_NONE);
                 SDL_SetTextureColorMod(sic, 255, 255, 255);
+                // Badge stato sync (ultimo controllo noto): verde spunta /
+                // arancione da sincronizzare / rosso conflitto. Il warn da solo
+                // ha gia' la sua icona.
+                if (sic == iconServer_ && syncDockState_ != 0) {
+                    SDL_Color bc = syncDockState_ == 1 ? SDL_Color{46, 160, 96, 255}
+                                 : syncDockState_ == 2 ? SDL_Color{214, 128, 30, 255}
+                                                       : SDL_Color{200, 60, 60, 255};
+                    int bx = slx + 28, by = 36 + 28;
+                    drawDisc(bx, by, 8, SDL_Color{255, 255, 255, 255}, 255);
+                    drawDisc(bx, by, 6, bc, 255);
+                    SDL_SetRenderDrawColor(renderer_, 255, 255, 255, 255);
+                    if (syncDockState_ == 1) {
+                        SDL_RenderDrawLine(renderer_, bx - 3, by, bx - 1, by + 2);
+                        SDL_RenderDrawLine(renderer_, bx - 1, by + 2, bx + 3, by - 2);
+                        SDL_RenderDrawLine(renderer_, bx - 3, by + 1, bx - 1, by + 3);
+                        SDL_RenderDrawLine(renderer_, bx - 1, by + 3, bx + 3, by - 1);
+                    } else if (syncDockState_ == 2) {
+                        SDL_RenderDrawLine(renderer_, bx, by - 3, bx, by + 3);
+                        SDL_RenderDrawLine(renderer_, bx - 2, by - 1, bx, by - 3);
+                        SDL_RenderDrawLine(renderer_, bx + 2, by - 1, bx, by - 3);
+                    } else {
+                        SDL_Rect bar = {bx - 1, by - 3, 2, 4};
+                        SDL_Rect dot = {bx - 1, by + 2, 2, 2};
+                        SDL_RenderFillRect(renderer_, &bar);
+                        SDL_RenderFillRect(renderer_, &dot);
+                    }
+                }
             }
         }
     }
@@ -1832,6 +1859,9 @@ void UI::drawGameSelectorFrame() {
     }
 
     drawStatusBar(statusMessage(totalPages));
+#ifndef OH_LINUX
+    // R36S: profilo/core/debug sono gia' nella barra di stato in alto e il
+    // fondo e' stretto (si sovrapponeva ai glifi).
     if (selectedProfile_ >= 0) {
         std::string profileLabel = account_.profiles()[selectedProfile_].nickname;
         profileLabel += " | ";
@@ -1858,6 +1888,7 @@ void UI::drawGameSelectorFrame() {
         const auto& e = getTextEntry(modeLabel, fontSmall_, T().goldLabel);
         if (e.tex) drawText(modeLabel, SCREEN_W - e.w - 15, SCREEN_H - 26, T().goldLabel, fontSmall_);
     }
+#endif
 }
 
 void UI::selectorTap(float px, float py, bool& running) {

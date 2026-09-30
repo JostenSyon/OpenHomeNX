@@ -215,7 +215,7 @@
     "box_view_left": "Boxes do banco esquerdo",
     "box_view_save": "Boxes do save",
     "box_view_bank": "Boxes do banco",
-    "box_view_footer_rename": "A: Ir para box  Y: Renomear  B: Cancelar  D-Pad: Navegar",
+    "box_view_footer_rename": "A: Ir para box  Y: Renomear  B: Cancelar  D-Pad: Navegar  L/R: Fundo",
     "box_view_footer": "A: Ir para box  B: Cancelar  D-Pad: Navegar",
     "status_main": "D-Pad: Mover  L/R: Box  A: Pegar/Colocar  Y: Selecionar  YY: Todos  B: Cancelar  X: Detalhe",
     "status_search": "Busca: {0} resultados  |  B: Limpar  +: Menu",
@@ -285,5 +285,9 @@
     "scraper_rename_done": "ROMs renomeadas: {0}/{1}.",
     "scraper_boxart_style_locale": "Local",
     "scraper_boxart_style_2d": "2D",
-    "scraper_boxart_style_3d": "3D"
+    "scraper_boxart_style_3d": "3D",
+    "set_box_style": "Estilo da caixa",
+    "box_style_classic": "Classico",
+    "box_style_retro": "Retro",
+    "box_style_gallery": "Galeria"
 }

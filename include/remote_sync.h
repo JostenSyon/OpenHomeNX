@@ -180,6 +180,12 @@ void remoteSyncAutoBootJoin();
 // via mDNS, 2 = rete irraggiungibile, 3 = credenziali rifiutate. Ritorna
 // false se niente da consumare (pending o gia' consumato).
 bool remoteSyncAutoBootFailPoll(int& outKind, std::string& outDetail);
+// Ritenta UNA volta l'autoboot se il primo giro e' fallito con kind=1 (hub non
+// trovato via mDNS, tipicamente timing del multicast subito dopo il boot) e la
+// rete e' nel frattempo confermata viva. Da chiamare sul main dopo aver
+// consumato il fallimento con remoteSyncAutoBootFailPoll. Ritorna true se
+// il retry e' partito.
+bool remoteSyncAutoBootRetryNoServer();
 // Vero mentre il worker autoboot sta lavorando (per lo spinner in barra).
 bool remoteSyncAutoBootBusy();
 

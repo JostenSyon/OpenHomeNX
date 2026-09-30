@@ -19,8 +19,11 @@
 #include "job.h"
 
 #include <algorithm>
+#include <atomic>
+#include <memory>
 #include <cerrno>
 #include <cmath>
+#include <functional>
 #include <cstdio>
 #include <ctime>
 #include <dirent.h>
@@ -43,6 +46,7 @@ bool UI::remoteSyncEnsureLogin(const std::string& title, std::string& host,
     //    caso comune -- zero attesa di scansione. Se il token è ancora valido
     //    (JWT 2h) lo riusiamo senza rifare login.
     if (!host.empty()) {
+      runWithConnecting([&]() {
         if (remoteSyncGetCachedToken(host, token)) {
             ok = true;
             DebugLog::line("remote sync: token cached riusato per %s (no login)", host.c_str());
@@ -64,6 +68,7 @@ bool UI::remoteSyncEnsureLogin(const std::string& title, std::string& host,
                 ok = false;
             }
         }
+      });
     }
 
     // 2) Host sconosciuto o non risponde piu' (es. IP cambiato via DHCP):
@@ -152,23 +157,300 @@ bool UI::remoteSyncEnsureLogin(const std::string& title, std::string& host,
     return true;
 }
 
-// Picker per scegliere il gioco tra i candidati trovati sul R36S.
-// Ritorna indice del candidato scelto o -1 se annullato. Popup bloccante
-// con lista + highlight, stesso stile dei menu impostazioni (round rect).
-int UI::pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates) {
+namespace {
+enum RowSt { RS_PENDING = 0, RS_EQUAL, RS_LOCAL_NEWER, RS_REMOTE_NEWER, RS_ONLY_LOCAL,
+             RS_ONLY_REMOTE, RS_CONFLICT, RS_ERROR, RS_SKIP };
+struct LocalCopy {
+    GameType type;
+    std::string path;
+};
+int rowSeverity(int st) {
+    switch (st) {
+        case RS_CONFLICT: return 4;
+        case RS_ERROR: return 3;
+        case RS_LOCAL_NEWER: case RS_REMOTE_NEWER: case RS_ONLY_LOCAL: case RS_ONLY_REMOTE: return 2;
+        case RS_EQUAL: return 1;
+        default: return 0;
+    }
+}
+bool rowNeedsSync(int st) { return rowSeverity(st) == 2; }
+int rowFromVerdict(FpVerdict v) {
+    switch (v) {
+        case FpVerdict::Equal: return RS_EQUAL;
+        case FpVerdict::LocalNewer: return RS_LOCAL_NEWER;
+        case FpVerdict::RemoteNewer: return RS_REMOTE_NEWER;
+        default: return RS_CONFLICT;
+    }
+}
+} // namespace
+
+void UI::drawSyncStroke(int x1, int y1, int x2, int y2, SDL_Color col) {
+    int steps = std::max(std::abs(x2 - x1), std::abs(y2 - y1));
+    if (steps < 1) steps = 1;
+    for (int s = 0; s <= steps; s++)
+        drawDisc(x1 + (x2 - x1) * s / steps, y1 + (y2 - y1) * s / steps, 2, col, 255);
+}
+
+void UI::drawSyncRowGlyph(int st, int gx, int gy, float spin) {
+    const SDL_Color ok = {46, 160, 96, 255}, warn = {214, 128, 30, 255}, bad = {200, 60, 60, 255};
+    switch (st) {
+        case RS_PENDING:
+            if (iconSync_) {
+                SDL_SetTextureColorMod(iconSync_, T().textDim.r, T().textDim.g, T().textDim.b);
+                SDL_Rect d = {gx - 11, gy - 11, 22, 22};
+                SDL_RenderCopyEx(renderer_, iconSync_, nullptr, &d, spin, nullptr, SDL_FLIP_NONE);
+                SDL_SetTextureColorMod(iconSync_, 255, 255, 255);
+            }
+            break;
+        case RS_EQUAL:
+            drawSyncStroke(gx - 8, gy, gx - 2, gy + 6, ok);
+            drawSyncStroke(gx - 2, gy + 6, gx + 9, gy - 7, ok);
+            break;
+        case RS_LOCAL_NEWER: case RS_ONLY_LOCAL:
+            drawSyncStroke(gx, gy + 9, gx, gy - 9, warn);
+            drawSyncStroke(gx, gy - 9, gx - 7, gy - 2, warn);
+            drawSyncStroke(gx, gy - 9, gx + 7, gy - 2, warn);
+            break;
+        case RS_REMOTE_NEWER: case RS_ONLY_REMOTE:
+            drawSyncStroke(gx, gy - 9, gx, gy + 9, warn);
+            drawSyncStroke(gx, gy + 9, gx - 7, gy + 2, warn);
+            drawSyncStroke(gx, gy + 9, gx + 7, gy + 2, warn);
+            break;
+        case RS_CONFLICT: case RS_ERROR:
+            if (iconSyncWarn_) {
+                SDL_Color wc = (st == RS_CONFLICT) ? bad : warn;
+                SDL_SetTextureColorMod(iconSyncWarn_, wc.r, wc.g, wc.b);
+                SDL_Rect d = {gx - 13, gy - 13, 26, 26};
+                SDL_RenderCopy(renderer_, iconSyncWarn_, nullptr, &d);
+                SDL_SetTextureColorMod(iconSyncWarn_, 255, 255, 255);
+            }
+            break;
+        case RS_SKIP:
+            drawDisc(gx, gy, 3, T().textDim, 255);
+            break;
+        default: break;
+    }
+}
+
+// Un frame dell'overlay di progresso (stesso aspetto del picker): striscia
+// in alto (mode 0/1 in corso con frecce che ruotano, 2 ok, 3 problema) e
+// lista righe con il loro glifo. focus = riga da tenere in vista.
+void UI::drawBulkProgress(const std::string& headline, int mode,
+                          const std::vector<std::string>& labels,
+                          const std::vector<int>& states, int focus) {
+    if (!renderer_) return;
+    const SDL_Color COL_OK = {46, 160, 96, 255}, COL_WARN = {214, 128, 30, 255};
+    const SDL_Color COL_WHITE = {255, 255, 255, 255};
+    const int POP_W = 640, POP_H = 420, ROW_H = 44, VIS = 6;
+    int popX = (SCREEN_W - POP_W) / 2;
+    int popY = (SCREEN_H - POP_H) / 2;
+    float spin = -(float)((SDL_GetTicks() / 4) % 360);
+    dimScreen();
+    drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+    drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
+    drawTextCentered(i18n::get(StrKey::DevSyncPickerTitle), popX + POP_W / 2, popY + 18, T().text, fontLarge_);
+    SDL_Color bg = T().menuHighlight, fg = T().text;
+    if (mode == 2) { bg = COL_OK; fg = COL_WHITE; }
+    else if (mode == 3) { bg = COL_WARN; fg = COL_WHITE; }
+    bg.a = 255;
+    drawRoundRect(popX + 12, popY + 52, POP_W - 24, 34, 12, bg);
+    drawTextCentered(headline, popX + POP_W / 2, popY + 69, fg, font_);
+    if (mode < 2 && iconSync_) {
+        SDL_SetTextureColorMod(iconSync_, fg.r, fg.g, fg.b);
+        SDL_Rect d = {popX + 24, popY + 57, 24, 24};
+        SDL_RenderCopyEx(renderer_, iconSync_, nullptr, &d, spin, nullptr, SDL_FLIP_NONE);
+        SDL_SetTextureColorMod(iconSync_, 255, 255, 255);
+    } else if (mode == 2) {
+        drawSyncStroke(popX + 29, popY + 69, popX + 34, popY + 74, COL_WHITE);
+        drawSyncStroke(popX + 34, popY + 74, popX + 44, popY + 63, COL_WHITE);
+    }
+    int n = (int)labels.size();
+    int vis = std::min(n, VIS);
+    int start = 0;
+    if (n > VIS) start = std::clamp(focus - VIS / 2, 0, n - VIS);
+    const int listY = popY + 94;
+    for (int i = 0; i < vis; i++) {
+        int idx = start + i;
+        int rowY = listY + i * ROW_H;
+        int st = idx < (int)states.size() ? states[(size_t)idx] : RS_SKIP;
+        if (idx == focus) {
+            drawRoundRect(popX + 12, rowY, POP_W - 24, ROW_H - 6, 8, T().menuHighlight);
+            drawRoundRectOutline(popX + 12, rowY, POP_W - 24, ROW_H - 6, 8, T().cursor, 2);
+        }
+        drawText(labels[(size_t)idx], popX + 28, rowY + 10, st == RS_EQUAL ? T().textDim : T().text, font_);
+        drawSyncRowGlyph(st, popX + POP_W - 44, rowY + (ROW_H - 6) / 2, spin);
+    }
+    SDL_RenderPresent(renderer_);
+}
+
+void UI::runWithConnecting(const std::function<void()>& fn) {
+    std::string head = i18n::get(StrKey::SyncStateConnecting);
+    std::vector<std::string> noLabels;
+    std::vector<int> noStates;
+    drawBulkProgress(head, 0, noLabels, noStates, 0); // feedback immediato al click
+    BackgroundJob job;
+    if (!job.start([&](BackgroundJob&) { fn(); })) {
+        fn();
+        return;
+    }
+    while (!job.done()) {
+        drawBulkProgress(head, 0, noLabels, noStates, 0);
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            if (ev.type == SDL_QUIT) SDL_PushEvent(&ev);
+        }
+        SDL_Delay(16);
+    }
+    job.join();
+    markDirty();
+}
+
+std::string UI::resolveNativeSaveTmp(GameType gtype, const std::string& dst) {
+    int profileIdx = -1;
+    if (selectedProfile_ >= 0 && account_.hasSaveData(selectedProfile_, gtype))
+        profileIdx = selectedProfile_;
+    else {
+        for (int p = 0; p < account_.profileCount(); p++)
+            if (account_.hasSaveData(p, gtype)) { profileIdx = p; break; }
+    }
+    if (profileIdx < 0) return "";
+    std::string mnt = account_.mountSave(profileIdx, gtype);
+    if (mnt.empty()) return "";
+    bool ok = false;
+    {
+        std::ifstream in(mnt + saveFileNameOf(gtype), std::ios::binary);
+        if (in.is_open()) {
+            std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+            if (out.is_open()) {
+                out << in.rdbuf();
+                ok = out.good();
+            }
+        }
+    }
+    account_.unmountSave();
+    return ok ? dst : "";
+}
+
+// Picker dei giochi sincronizzabili. Mentre e' aperto un worker confronta ogni
+// riga con l'hub (sha gratis, poi fingerprint dei soli save diversi) e la
+// lista mostra lo stato: spunta = identico, freccia = verra' inviato/ricevuto,
+// rosso = conflitto. Ritorna l'indice scelto, candidates.size() per
+// "Sincronizza tutto", -1 se annullato.
+int UI::pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates,
+                           const std::string& host, const std::string& token,
+                           const std::vector<ImportedGame>& localGames,
+                           const std::string& tmpDir) {
     if (!renderer_ || candidates.empty()) return -1;
     markDirty();
     int sel = 0;
-    // Riga 0 = "Sincronizza tutto" (bulk F3); righe 1..N = candidati.
-    // Ritorna candidates.size() per il bulk, -1 cancel, altrimenti indice.
-    int rows = (int)candidates.size() + 1;
-    int result = -2; // -2 = picking
-    const int POP_W = 640, POP_H = 420;
+    const int n = (int)candidates.size();
+    int rows = n + 1; // riga 0 = "Sincronizza tutto" (nascosta se e' tutto a posto)
+    bool hasBulk = true;
+    int result = -2;
+
+    // Copie locali per riga (primaria + ombre dello stesso gruppo). I save
+    // nativi Switch si risolvono QUI sul main (mount mai dal worker).
+    std::vector<std::vector<LocalCopy>> locals((size_t)n);
+    std::vector<std::string> nativeTmps;
+    for (int i = 0; i < n; i++) {
+        const SyncCandidate& c = candidates[(size_t)i];
+        if (!c.hasLocal) continue;
+        int k = 0;
+        auto add = [&](GameType t, const std::string& p) {
+            std::string path = p;
+            if (p.rfind("save:/", 0) == 0) {
+                path = resolveNativeSaveTmp(
+                    t, tmpDir + "pick_" + std::to_string(i) + "_" + std::to_string(k) + ".tmp");
+                if (!path.empty()) nativeTmps.push_back(path);
+            }
+            k++;
+            locals[(size_t)i].push_back({t, path});
+        };
+        add(c.type, c.localPath);
+        for (const auto& lg : localGames) {
+            if (lg.filePath.empty() || lg.filePath == c.localPath) continue;
+            if (!sameSaveGroup(lg.type, c.type)) continue;
+            add(lg.type, lg.filePath);
+        }
+    }
+
+    std::unique_ptr<std::atomic<int>[]> st(new std::atomic<int>[(size_t)n]);
+    for (int i = 0; i < n; i++) st[(size_t)i].store(RS_PENDING);
+    BackgroundJob job;
+    auto work = [&](BackgroundJob& j) {
+        for (int i = 0; i < n; i++) {
+            if (j.cancelled()) break;
+            const SyncCandidate& c = candidates[(size_t)i];
+            const auto& lc = locals[(size_t)i];
+            int r = RS_EQUAL;
+            if (!c.hasLocal && !c.hasRemoteSave) {
+                r = RS_SKIP;
+            } else if (c.hasLocal && !c.hasRemoteSave) {
+                r = (lc.empty() || lc[0].path.empty()) ? RS_ERROR : RS_ONLY_LOCAL;
+            } else if (!c.hasLocal && c.hasRemoteSave) {
+                r = RS_ONLY_REMOTE;
+            } else if (lc.empty() || lc[0].path.empty()) {
+                r = RS_ERROR;
+            } else {
+                std::string rtmp = tmpDir + "pick_remote_" + std::to_string(i) + ".tmp";
+                bool haveRemote = false;
+                SaveFingerprint rf;
+                for (size_t k = 0; k < lc.size() && r != RS_ERROR; k++) {
+                    if (lc[k].path.empty()) continue;
+                    if (k > 0) {
+                        FILE* f = std::fopen(lc[k].path.c_str(), "rb");
+                        if (!f) continue;
+                        std::fclose(f);
+                    }
+                    if (syncSameSha(lc[k].path, c.remoteSaveSha)) continue;
+                    if (!haveRemote) {
+                        std::string derr;
+                        if (!remoteSyncDownload(host, token, c.remoteSavePath, rtmp, derr)) {
+                            r = RS_ERROR;
+                            break;
+                        }
+                        rf = syncFingerprintFile(rtmp, c.type);
+                        haveRemote = true;
+                    }
+                    SaveFingerprint lf = syncFingerprintFile(lc[k].path, lc[k].type);
+                    int kr = rowFromVerdict(syncCompareFp(lf, rf));
+                    if (rowSeverity(kr) > rowSeverity(r)) r = kr;
+                }
+                if (haveRemote) std::remove(rtmp.c_str());
+            }
+            st[(size_t)i].store(r, std::memory_order_release);
+        }
+    };
+    if (!job.start(work)) work(job);
+
+    const SDL_Color COL_OK = {46, 160, 96, 255};
+    const SDL_Color COL_WARN = {214, 128, 30, 255};
+    const SDL_Color COL_BAD = {200, 60, 60, 255};
+    const SDL_Color COL_WHITE = {255, 255, 255, 255};
+    const int POP_W = 640, POP_H = 420, ROW_H = 44, VIS = 6;
     int popX = (SCREEN_W - POP_W) / 2;
     int popY = (SCREEN_H - POP_H) / 2;
-    // Analog stick debounce
     uint32_t lastStickMs = 0;
     while (result == -2) {
+        int nDone = 0, nSync = 0, nConf = 0, nErr = 0;
+        for (int i = 0; i < n; i++) {
+            int s = st[(size_t)i].load(std::memory_order_acquire);
+            if (s != RS_PENDING) nDone++;
+            if (rowNeedsSync(s)) nSync++;
+            else if (s == RS_CONFLICT) nConf++;
+            else if (s == RS_ERROR) nErr++;
+        }
+        bool allDone = (nDone == n);
+        if (allDone) syncDockState_ = nConf > 0 ? 3 : ((nSync + nErr) > 0 ? 2 : 1);
+        {
+            // Tutto a posto: la riga "Sincronizza" non serve, la striscia verde basta.
+            bool wantBulk = !(allDone && nSync + nConf + nErr == 0);
+            if (hasBulk && !wantBulk && sel > 0) sel--; // resta sullo stesso gioco
+            hasBulk = wantBulk;
+            rows = n + (hasBulk ? 1 : 0);
+            if (sel >= rows) sel = rows - 1;
+        }
+        const int off = hasBulk ? 1 : 0;
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_QUIT) result = -1;
@@ -178,7 +460,7 @@ int UI::pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates) {
                 else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_DOWN)
                     sel = (sel + 1) % rows;
                 else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_B) // Switch A = conferma
-                    result = (sel == 0) ? (int)candidates.size() : sel - 1;
+                    result = (hasBulk && sel == 0) ? n : sel - off;
                 else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_A) // Switch B = annulla
                     result = -1;
             } else if (event.type == SDL_CONTROLLERAXISMOTION) {
@@ -196,41 +478,88 @@ int UI::pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates) {
                 }
             }
         }
-        // Popup overlay (non full-screen) come drawSaveMenuPopup
+        float spin = -(float)((SDL_GetTicks() / 4) % 360);
+
         dimScreen();
         drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
         drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
         drawTextCentered(i18n::get(StrKey::DevSyncPickerTitle), popX + POP_W / 2, popY + 18, T().text, fontLarge_);
-        const int ROW_H = 44, listY = popY + 60;
-        int vis = std::min<int>(rows, 7);
+
+        // Striscia riassuntiva: si capisce al volo se e' tutto a posto.
+        {
+            char msg[160];
+            SDL_Color bg = T().menuHighlight;
+            SDL_Color fg = T().text;
+            if (!allDone) {
+                std::snprintf(msg, sizeof(msg), i18n::get(StrKey::SyncStateChecking).c_str(), nDone, n);
+            } else if (nConf > 0) {
+                std::snprintf(msg, sizeof(msg), i18n::get(StrKey::SyncStateConflict).c_str(), nConf);
+                bg = COL_BAD; fg = COL_WHITE;
+            } else if (nSync + nErr > 0) {
+                std::snprintf(msg, sizeof(msg), i18n::get(StrKey::SyncStatePending).c_str(), nSync + nErr);
+                bg = COL_WARN; fg = COL_WHITE;
+            } else {
+                std::snprintf(msg, sizeof(msg), "%s", i18n::get(StrKey::SyncStateOk).c_str());
+                bg = COL_OK; fg = COL_WHITE;
+            }
+            bg.a = 255;
+            drawRoundRect(popX + 12, popY + 52, POP_W - 24, 34, 12, bg);
+            int cx = popX + POP_W / 2;
+            drawTextCentered(msg, cx, popY + 69, fg, font_);
+            if (!allDone && iconSync_) {
+                SDL_SetTextureColorMod(iconSync_, fg.r, fg.g, fg.b);
+                SDL_Rect d = {popX + 24, popY + 57, 24, 24};
+                SDL_RenderCopyEx(renderer_, iconSync_, nullptr, &d, spin, nullptr, SDL_FLIP_NONE);
+                SDL_SetTextureColorMod(iconSync_, 255, 255, 255);
+            } else if (allDone && nConf == 0 && nSync + nErr == 0) {
+                int gx = popX + 36, gy = popY + 69;
+                drawSyncStroke(gx - 7, gy, gx - 2, gy + 5, COL_WHITE);
+                drawSyncStroke(gx - 2, gy + 5, gx + 8, gy - 6, COL_WHITE);
+            }
+        }
+
+        const int listY = popY + 94;
+        int vis = std::min<int>(rows, VIS);
         for (int i = 0; i < vis; i++) {
             int idx = i;
-            // Se ci sono più di 7, centra la selezione (semplice windowing)
-            if (rows > 7) {
-                int start = std::clamp(sel - 3, 0, rows - 7);
+            if (rows > VIS) {
+                int start = std::clamp(sel - VIS / 2, 0, rows - VIS);
                 idx = start + i;
                 if (idx >= rows) break;
             }
             int rowY = listY + i * ROW_H;
+            int rs = (hasBulk && idx == 0) ? RS_PENDING : st[(size_t)(idx - off)].load(std::memory_order_acquire);
             if (idx == sel) {
                 drawRoundRect(popX + 12, rowY, POP_W - 24, ROW_H - 6, 8, T().menuHighlight);
                 drawRoundRectOutline(popX + 12, rowY, POP_W - 24, ROW_H - 6, 8, T().cursor, 2);
             }
-            if (idx == 0) {
-                drawText(i18n::get(StrKey::BulkEntry), popX + 28, rowY + 10, T().text, font_);
+            if (!(hasBulk && idx == 0) && rs == RS_CONFLICT)
+                drawRoundRectOutline(popX + 12, rowY, POP_W - 24, ROW_H - 6, 8, COL_BAD, 2);
+            if (hasBulk && idx == 0) {
+                char lbl[96];
+                if (!allDone)
+                    std::snprintf(lbl, sizeof(lbl), "%s", i18n::get(StrKey::BulkEntry).c_str());
+                else
+                    std::snprintf(lbl, sizeof(lbl), i18n::get(StrKey::BulkEntryN).c_str(), nSync + nConf + nErr);
+                drawText(lbl, popX + 28, rowY + 10, T().text, font_);
                 continue;
             }
-            const auto& c = candidates[(size_t)idx - 1];
+            const auto& c = candidates[(size_t)(idx - off)];
             const GameInfo& gi = gameInfo(c.type);
             std::string label = gi.displayName;
             bool isSwitchLocal = c.hasLocal && c.localPath.rfind("save:/", 0) == 0;
             label += isSwitchLocal ? " [SW]" : (c.hasLocal ? " [ROM]" : " [R36S]");
-            drawText(label, popX + 28, rowY + 10, T().text, font_);
+            drawText(label, popX + 28, rowY + 10, rs == RS_EQUAL ? T().textDim : T().text, font_);
+
+            drawSyncRowGlyph(rs, popX + POP_W - 44, rowY + (ROW_H - 6) / 2, spin);
         }
         drawHintLineCentered(i18n::get(StrKey::DevSyncPickerHint), popX + POP_W / 2, popY + POP_H - 24, T().textDim);
         SDL_RenderPresent(renderer_);
         SDL_Delay(16);
     }
+    job.requestCancel();
+    job.join();
+    for (const auto& p : nativeTmps) std::remove(p.c_str());
     markDirty();
     return result;
 }
@@ -636,14 +965,58 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
         return dst;
     };
 
+    // Progresso a schermo: le chiamate di rete girano su un worker mentre il
+    // main ridisegna l'overlay (frecce che ruotano), cosi' si vede sempre che
+    // sta lavorando. In fase piano A/B annulla; in esecuzione no (mezzo giro
+    // di invii sarebbe peggio).
+    std::vector<std::string> pLabels;
+    std::vector<int> pStates;
+    std::string pHead;
+    int pMode = 0, pFocus = 0;
+    bool netCancel = false;
+    auto drawProg = [&]() { drawBulkProgress(pHead, pMode, pLabels, pStates, pFocus); };
+    auto netCall = [&](const std::function<bool()>& fn) -> bool {
+        bool ok = false;
+        BackgroundJob nj;
+        if (!nj.start([&](BackgroundJob&) { ok = fn(); })) return fn();
+        while (!nj.done()) {
+            drawProg();
+            SDL_Event ev;
+            while (SDL_PollEvent(&ev)) {
+                if (ev.type == SDL_QUIT) netCancel = true;
+                if (ev.type == SDL_CONTROLLERBUTTONDOWN &&
+                    ev.cbutton.button == SDL_CONTROLLER_BUTTON_A) netCancel = true;
+            }
+            SDL_Delay(16);
+        }
+        nj.join();
+        return ok;
+    };
+    for (const auto& c : candidates) {
+        std::string lbl = gameInfo(c.type).displayName;
+        pLabels.push_back(lbl);
+        pStates.push_back(RS_SKIP);
+    }
+
     // Fase 1: piano (nessun trasferimento ancora). Cancellabile con B
     // a ogni candidato: i download di controllo su WiFi instabile possono
     // prendere 8s l'uno (visto su R36S, sembrava un freeze).
     std::vector<BulkItem> plan;
     int skipped = 0;
     bool planAborted = false;
+    int ci = -1;
     for (const auto& c : candidates) {
-        if (bulkCancelPressed()) {
+        ci++;
+        if (ci > 0) pStates[(size_t)ci - 1] = RS_SKIP;
+        pStates[(size_t)ci] = RS_PENDING;
+        pFocus = ci;
+        {
+            char hb[96];
+            std::snprintf(hb, sizeof(hb), i18n::get(StrKey::SyncStateChecking).c_str(), ci, (int)candidates.size());
+            pHead = hb;
+        }
+        drawProg();
+        if (netCancel || bulkCancelPressed()) {
             DebugLog::line("remote sync: bulk, piano interrotto (B)");
             planAborted = true;
             break;
@@ -712,7 +1085,7 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
             }
             it.remoteTmp = tmpDir + std::string(tag) + "_bulk_check.tmp";
             std::string derr;
-            if (!remoteSyncDownload(host, token, c.remoteSavePath, it.remoteTmp, derr)) {
+            if (!netCall([&]() { return remoteSyncDownload(host, token, c.remoteSavePath, it.remoteTmp, derr); })) {
                 DebugLog::line("remote sync: bulk, %s download controllo fallito: %s", tag, derr.c_str());
                 skipped++;
                 continue;
@@ -855,15 +1228,42 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
     // dall'utente: la scelta esplicita vince sempre (mai sovrascritta da
     // un auto di un'ombra valutata prima).
     int sent = 0, received = 0, failed = 0;
+    pLabels.clear();
+    pStates.clear();
+    for (int phase = 0; phase < 2; phase++)
+        for (auto& it : plan) {
+            if ((phase == 0) == it.conflict) continue;
+            if ((it.conflict ? it.conflictDir : it.autoDir) == 0) continue;
+            pLabels.push_back(std::string(gameInfo(it.c.type).displayName) + it.origin);
+            pStates.push_back(RS_SKIP);
+        }
+    pMode = 1;
+    size_t progIdx = 0;
+    const int progTotal = (int)pLabels.size();
     for (int phase = 0; phase < 2; phase++) {
     for (auto& it : plan) {
         if ((phase == 0) == it.conflict) continue;
         const char* tag = gameInfo(it.c.type).gameTag;
         int dir = it.conflict ? it.conflictDir : it.autoDir;
+        if (dir == 0) continue;
+        size_t pi = progIdx++;
+        pStates[pi] = RS_PENDING;
+        pFocus = (int)pi;
+        {
+            char hb[96];
+            std::snprintf(hb, sizeof(hb), i18n::get(StrKey::SyncStateRunning).c_str(), (int)pi + 1, progTotal);
+            pHead = hb;
+        }
+        drawProg();
+        const int failedBefore = failed;
+        struct ProgGuard {
+            std::function<void()> f;
+            ~ProgGuard() { f(); }
+        } progGuard{[&]() { pStates[pi] = (failed > failedBefore) ? RS_ERROR : RS_EQUAL; drawProg(); }};
         if (dir == 1) {
             std::string dest = it.conflict ? it.c.remoteSavePath : it.upDest;
             std::string opErr;
-            if (remoteSyncUpload(host, token, it.localResolved, dest, opErr)) {
+            if (netCall([&]() { return remoteSyncUpload(host, token, it.localResolved, dest, opErr); })) {
                 sent++;
                 DebugLog::line("remote sync: bulk, inviato %s", tag);
             } else {
@@ -894,7 +1294,7 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
                     }
                     if (!ok) opErr = "copia da tmp fallita";
                 } else {
-                    ok = remoteSyncDownload(host, token, it.c.remoteSavePath, dest, opErr);
+                    ok = netCall([&]() { return remoteSyncDownload(host, token, it.c.remoteSavePath, dest, opErr); });
                 }
                 if (ok) received++;
                 else failed++;
@@ -934,6 +1334,19 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
     }
     }
     cleanTmps();
+    if (failed == 0 && (sent + received) > 0) {
+        // Fine lavoro visibile: striscia verde per un attimo.
+        pMode = 2;
+        pHead = i18n::get(StrKey::SyncStateOk);
+        pFocus = std::max(0, progTotal - 1);
+        uint32_t t0 = SDL_GetTicks();
+        while (SDL_GetTicks() - t0 < 900) {
+            drawProg();
+            SDL_Event ev;
+            while (SDL_PollEvent(&ev)) {}
+            SDL_Delay(16);
+        }
+    }
     if (received > 0) { rescanImportedGames(); galInvalidateAll(); markDirty(); }
     syncProblem_ = (failed > 0); // latch icona warn (via solo su flusso pulito)
     if (failed > 0) DebugLog::line("remote sync: warn icon ON (bulk falliti=%d)", failed);
@@ -1030,7 +1443,9 @@ bool UI::writeNativeSwitchSave(const std::string& srcFile, GameType gtype) {
 
 void UI::remoteSyncTestRow() {
     std::string title = i18n::get(StrKey::DevSyncTitle);
-    if (!updateNetEnsureReady()) {
+    bool netReady = false;
+    runWithConnecting([&]() { netReady = updateNetEnsureReady(); });
+    if (!netReady) {
         showMessageAndWait(title, i18n::get(StrKey::SendLogNetOff));
         return;
     }
@@ -1059,7 +1474,8 @@ void UI::remoteSyncTestRow() {
     appendNativeSwitchSaveCandidates(localGames);
 
     std::string buildErr;
-    std::vector<SyncCandidate> candidates = remoteSyncBuildCandidates(host, token, localGames, buildErr);
+    std::vector<SyncCandidate> candidates;
+    runWithConnecting([&]() { candidates = remoteSyncBuildCandidates(host, token, localGames, buildErr); });
     if (candidates.empty()) {
         showMessageAndWait(title, i18n::get(StrKey::DevSyncNoCandidates));
         DebugLog::line("remote sync: nessun candidato su %s", host.c_str());
@@ -1184,7 +1600,7 @@ void UI::remoteSyncTestRow() {
     const GameInfo* giPtr = nullptr;
     int action = -1;
     while (true) {
-        int pickedIdx = pickRemoteSyncGame(candidates);
+        int pickedIdx = pickRemoteSyncGame(candidates, host, token, localGames, tmpDir);
         if (pickedIdx < 0) return;
         if (pickedIdx == (int)candidates.size()) {
             // Riga "Sincronizza tutto": bulk F3, poi torna alla lista.

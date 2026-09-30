@@ -215,9 +215,9 @@
     "box_view_left": "左側銀行盒子",
     "box_view_save": "存檔盒子",
     "box_view_bank": "銀行盒子",
-    "box_view_footer_rename": "A：前往盒子  Y：重新命名  B：取消  十字鍵：導覽",
-    "box_view_footer": "A：前往盒子  B：取消  十字鍵：導覽",
-    "status_main": "十字鍵：移動  L/R：盒子  A：拿取/放下  Y：選擇  YY：全選  B：取消  X：詳情",
+    "box_view_footer_rename": "A：前往盒子  Y：重新命名  B：取消  D-Pad：導覽  L/R：壁紙",
+    "box_view_footer": "A：前往盒子  B：取消  D-Pad：導覽",
+    "status_main": "D-Pad：移動  L/R：盒子  A：拿取/放下  Y：選擇  YY：全選  B：取消  X：詳情",
     "status_search": "搜尋：{0}個符合  |  B：清除  +：選單",
     "status_holding_multi": "持有{0}隻寶可夢{1}  |  A：放下  B：歸還  -：刪除",
     "status_holding_single": "持有：{0} Lv.{1}  |  A：放下  B：歸還  -：刪除",
@@ -285,5 +285,9 @@
     "scraper_rename_done": "ROM已重新命名: {0}/{1}。",
     "scraper_boxart_style_locale": "本地",
     "scraper_boxart_style_2d": "2D",
-    "scraper_boxart_style_3d": "3D"
+    "scraper_boxart_style_3d": "3D",
+    "set_box_style": "盒子風格",
+    "box_style_classic": "經典",
+    "box_style_retro": "復古",
+    "box_style_gallery": "畫廊"
 }

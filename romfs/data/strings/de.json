@@ -215,9 +215,9 @@
     "box_view_left": "Linke Bank-Boxen",
     "box_view_save": "Speicher-Boxen",
     "box_view_bank": "Bank-Boxen",
-    "box_view_footer_rename": "A: Zur Box  Y: Umbenennen  B: Abbrechen  Steuerkreuz: Navigieren",
-    "box_view_footer": "A: Zur Box  B: Abbrechen  Steuerkreuz: Navigieren",
-    "status_main": "Steuerkreuz: Bewegen  L/R: Box  A: Nehmen/Ablegen  Y: Waehlen  YY: Alle  B: Abbrechen  X: Detail",
+    "box_view_footer_rename": "A: Zur Box  Y: Umbenennen  B: Abbrechen  D-Pad: Navigieren  L/R: Hintergrund",
+    "box_view_footer": "A: Zur Box  B: Abbrechen  D-Pad: Navigieren",
+    "status_main": "D-Pad: Bewegen  L/R: Box  A: Nehmen/Ablegen  Y: Waehlen  YY: Alle  B: Abbrechen  X: Detail",
     "status_search": "Suche: {0} Treffer  |  B: Loeschen  +: Menue",
     "status_holding_multi": "{0} Pokemon gehalten{1}  |  A: Ablegen  B: Zuruecklegen  -: Loeschen",
     "status_holding_single": "Gehalten: {0} Lv.{1}  |  A: Ablegen  B: Zuruecklegen  -: Loeschen",
@@ -285,5 +285,9 @@
     "scraper_rename_done": "ROMs umbenannt: {0}/{1}.",
     "scraper_boxart_style_locale": "Lokal",
     "scraper_boxart_style_2d": "2D",
-    "scraper_boxart_style_3d": "3D"
+    "scraper_boxart_style_3d": "3D",
+    "set_box_style": "Box-Stil",
+    "box_style_classic": "Klassisch",
+    "box_style_retro": "Retro",
+    "box_style_gallery": "Galerie"
 }

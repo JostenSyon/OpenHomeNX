@@ -121,6 +121,7 @@ bool Bank::load(const std::string& path) {
     // treated as OHPKM storage (which rendered every later bank empty / 0/960).
     crossGen_ = false;
     ohpkmSlots_.clear();
+    wallpaperIdx_.clear(); // stessa ragione: mai il wallpaper della banca precedente
 
     if (version == VERSION_CROSSGEN) {
         crossGen_    = true;
@@ -153,6 +154,7 @@ bool Bank::load(const std::string& path) {
             while (len < BOX_NAME_SIZE && nameBuf[len] != '\0') len++;
             boxNames_[i] = std::string(nameBuf, len);
         }
+        readOptionalWallpaper(file);
         dirty_ = false;
         return true;
     }
@@ -221,10 +223,14 @@ bool Bank::load(const std::string& path) {
 
     // Optional OHBKP section: per-slot OHPKM OriginalBackup blobs. Absent on
     // banks that never held a cross-gen mon; a truncated/corrupt section just
-    // stops the read (the slot data above is already loaded).
+    // stops the read (the slot data above is already loaded). Se il magic
+    // non combacia, il cursore torna dov'era: potrebbe essere l'inizio della
+    // sezione WPAP che segue, mai consumarne i byte per errore.
     if (file.good()) {
+        std::streampos beforeOhbkp = file.tellg();
         char bmagic[8] = {};
-        if (file.read(bmagic, 8) && std::memcmp(bmagic, OHBKP_MAGIC, 8) == 0) {
+        bool readOk = static_cast<bool>(file.read(bmagic, 8));
+        if (readOk && std::memcmp(bmagic, OHBKP_MAGIC, 8) == 0) {
             uint32_t count = 0;
             if (file.read(reinterpret_cast<char*>(&count), 4)) {
                 const uint32_t total = static_cast<uint32_t>(totalSlots());
@@ -239,11 +245,27 @@ bool Bank::load(const std::string& path) {
                         slots_[slotIdx].ohBackup_ = std::move(blob);
                 }
             }
+        } else {
+            file.clear();
+            file.seekg(beforeOhbkp);
         }
     }
+    readOptionalWallpaper(file);
 
     dirty_ = false;
     return true;
+}
+
+void Bank::readOptionalWallpaper(std::ifstream& file) {
+    if (!file.good()) return;
+    char wmagic[8] = {};
+    if (!file.read(wmagic, 8) || std::memcmp(wmagic, WPAP_MAGIC, 8) != 0) return;
+    uint32_t count = 0;
+    if (!file.read(reinterpret_cast<char*>(&count), 4)) return;
+    if (count > 4096) return; // corrotto, mai cosi' tante box
+    std::vector<uint8_t> vals(count);
+    if (count > 0 && !file.read(reinterpret_cast<char*>(vals.data()), count)) return;
+    wallpaperIdx_ = std::move(vals);
 }
 
 bool Bank::save(const std::string& path) {
@@ -284,6 +306,7 @@ bool Bank::save(const std::string& path) {
                             std::min((int)boxNames_[i].size(), BOX_NAME_SIZE));
             file.write(nameBuf, BOX_NAME_SIZE);
         }
+        writeWallpaper(file);
         bool ok = file.good();
         if (ok)
             dirty_ = false;
@@ -330,11 +353,22 @@ bool Bank::save(const std::string& path) {
             file.write(reinterpret_cast<const char*>(b.data()), len);
         }
     }
+    writeWallpaper(file);
 
     bool ok = file.good();
     if (ok)
         dirty_ = false;
     return ok;
+}
+
+void Bank::writeWallpaper(std::ofstream& file) {
+    file.write(WPAP_MAGIC, 8);
+    uint32_t count = static_cast<uint32_t>(boxCount_);
+    file.write(reinterpret_cast<const char*>(&count), 4);
+    for (int i = 0; i < boxCount_; i++) {
+        uint8_t v = static_cast<uint8_t>(wallpaperFor(i));
+        file.write(reinterpret_cast<const char*>(&v), 1);
+    }
 }
 
 Pokemon Bank::getSlot(int box, int slot) const {
@@ -378,5 +412,27 @@ void Bank::setBoxName(int box, const std::string& name) {
         boxNames_[box] = name.substr(0, BOX_NAME_SIZE);
     else
         boxNames_[box] = name;
+    dirty_ = true;
+}
+
+int Bank::wallpaperFor(int box) const {
+    if (box >= 0 && box < (int)wallpaperIdx_.size())
+        return wallpaperIdx_[box] % WALLPAPER_COUNT;
+    if (box < 0) return 0;
+    return box % WALLPAPER_COUNT;
+}
+
+void Bank::setWallpaperFor(int box, int idx) {
+    if (box < 0) return;
+    if ((int)wallpaperIdx_.size() <= box) {
+        int oldSize = (int)wallpaperIdx_.size();
+        wallpaperIdx_.resize(box + 1);
+        // Le nuove voci (box mai toccati prima) partono dal loro fallback
+        // deterministico, non da 0: altrimenti tutte le box non ancora
+        // salvate qui apparirebbero improvvisamente con lo stesso pattern.
+        for (int i = oldSize; i < box; i++)
+            wallpaperIdx_[i] = (uint8_t)(i % WALLPAPER_COUNT);
+    }
+    wallpaperIdx_[box] = (uint8_t)(((idx % WALLPAPER_COUNT) + WALLPAPER_COUNT) % WALLPAPER_COUNT);
     dirty_ = true;
 }

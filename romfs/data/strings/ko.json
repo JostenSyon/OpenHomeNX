@@ -215,9 +215,9 @@
     "box_view_left": "왼쪽 뱅크 박스",
     "box_view_save": "세이브 박스",
     "box_view_bank": "뱅크 박스",
-    "box_view_footer_rename": "A: 박스로 이동  Y: 이름 변경  B: 취소  십자키: 탐색",
-    "box_view_footer": "A: 박스로 이동  B: 취소  십자키: 탐색",
-    "status_main": "십자키: 이동  L/R: 박스  A: 잡기/놓기  Y: 선택  YY: 전체  B: 취소  X: 상세",
+    "box_view_footer_rename": "A: 박스로 이동  Y: 이름 변경  B: 취소  D-Pad: 탐색  L/R: 배경",
+    "box_view_footer": "A: 박스로 이동  B: 취소  D-Pad: 탐색",
+    "status_main": "D-Pad: 이동  L/R: 박스  A: 잡기/놓기  Y: 선택  YY: 전체  B: 취소  X: 상세",
     "status_search": "검색: {0}건 일치  |  B: 지우기  +: 메뉴",
     "status_holding_multi": "포켓몬 {0}마리 들고 있음{1}  |  A: 놓기  B: 되돌리기  -: 삭제",
     "status_holding_single": "들고 있음: {0} Lv.{1}  |  A: 놓기  B: 되돌리기  -: 삭제",
@@ -285,5 +285,9 @@
     "scraper_rename_done": "ROM 이름 변경됨: {0}/{1}.",
     "scraper_boxart_style_locale": "로컬",
     "scraper_boxart_style_2d": "2D",
-    "scraper_boxart_style_3d": "3D"
+    "scraper_boxart_style_3d": "3D",
+    "set_box_style": "박스 스타일",
+    "box_style_classic": "클래식",
+    "box_style_retro": "레트로",
+    "box_style_gallery": "갤러리"
 }

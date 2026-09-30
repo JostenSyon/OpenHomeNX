@@ -363,6 +363,12 @@ private:
     std::unordered_map<uint8_t, SDL_Texture*> typeSpriteCache_;
     SDL_Texture* getTypeSprite(uint8_t typeId);
 
+    // Wallpaper tile cache: indice 0..Bank::WALLPAPER_COUNT-1 -> texture
+    // (romfs:/wallpapers/wp_NN_nome.png, 32x32 bianco su trasparente, tinta
+    // a runtime col colore del tema — vedi drawBoxBackground()).
+    std::unordered_map<int, SDL_Texture*> wallpaperTileCache_;
+    SDL_Texture* getWallpaperTile(int idx);
+
     // Text texture cache: avoids re-rasterising identical strings every frame
     struct TextCacheKey {
         std::string text;
@@ -416,6 +422,7 @@ private:
     SDL_Texture* iconSyncWarn_     = nullptr; // problema sync: punto esclamativo (32px)
     float syncAnim_ = 0.0f;                  // angolo spinner (solo se busy)
     bool syncProblem_ = false;               // latch: ultimo flusso con falliti
+    int syncDockState_ = 0;                  // ultimo stato noto: 0 ignoto, 1 ok, 2 da sincronizzare, 3 conflitto
 
     // Menu radiale (solo layout Classico, dietro Settings::radialMenu()):
     // alla conferma di una tile apre un piccolo arco di scorciatoie sopra
@@ -522,13 +529,26 @@ private:
     static constexpr int PANEL_X_L = 10;
     static constexpr int PANEL_X_R = 325;
     static constexpr int BOX_HDR_Y = 10;
-    static constexpr int BOX_HDR_H = 40;
-    static constexpr int GRID_Y    = 55;
+    // Header ridisegnato (debloat 2026-09-29): titolo+pillole L/R+badge
+    // occupazione, poi UNA riga sola con la pillola allenatore a sinistra e
+    // il party subito a destra (non piu' due righe impilate: vedi
+    // partyRowLayout(), unica fonte di verita' per dove finisce la pillola
+    // OT e comincia il party, usata sia da drawPanel che da
+    // drawHeldOverlay). I puntini box sono in fondo al pannello, sotto la
+    // griglia, stile paginazione iOS, con margine sia dalla griglia sopra
+    // che dalla status bar sotto (vedi drawPanel).
+    static constexpr int BOX_HDR_H = 51;
+    static constexpr int GRID_Y    = 66;
+    static constexpr int HDR_TITLE_H = 20;
+    static constexpr int BOX_DOTS_H  = 8;
+    static constexpr int DOTS_MARGIN = 10; // spazio sopra E sotto la striscia puntini
+    static constexpr int PARTY_ICON  = 28;
+    static constexpr int PARTY_ROW_H = 28;
 
-    // Grid cells scalate: 6 col x 47px = 302 <= 305; 5 righe x 70 = 366
-    // (55+366=421, status bar a 445).
+    // Grid cells scalate: 6 col x 47px = 302 <= 305; 5 righe x 66 = 346
+    // (66+346=412, poi margine + puntini + margine prima della status bar).
     static constexpr int CELL_W   = 47;
-    static constexpr int CELL_H   = 70;
+    static constexpr int CELL_H   = 66;
     static constexpr int CELL_PAD = 4;
 
     // Sprite size within a cell
@@ -538,12 +558,20 @@ private:
     static constexpr int PANEL_X_L = 15;
     static constexpr int PANEL_X_R = 655;
     static constexpr int BOX_HDR_Y = 10;
-    static constexpr int BOX_HDR_H = 40;
-    static constexpr int GRID_Y    = 55;
+    // Stesso ridisegno di OH_LINUX sopra, piu' respiro perche' lo schermo e'
+    // piu' alto (griglia 5 righe finisce a 644, poi margine/puntini/margine
+    // prima della status bar).
+    static constexpr int BOX_HDR_H = 68;
+    static constexpr int GRID_Y    = 84;
+    static constexpr int HDR_TITLE_H = 28;
+    static constexpr int BOX_DOTS_H  = 12;
+    static constexpr int DOTS_MARGIN = 14; // spazio sopra E sotto la striscia puntini
+    static constexpr int PARTY_ICON  = 36;
+    static constexpr int PARTY_ROW_H = 36;
 
     // Grid cells: 6 cols x 5 rows
     static constexpr int CELL_W   = 96;
-    static constexpr int CELL_H   = 120;
+    static constexpr int CELL_H   = 108;
     static constexpr int CELL_PAD = 5;
 
     // Sprite size within a cell
@@ -738,6 +766,13 @@ private:
     // Prima config a boot: scan mDNS, chooser se >1 hub, popup associazione.
     // Ritorna l'indice scelto o -1 (annulla). Solo server (role hub/legacy).
     int pickSyncHub(const std::vector<MdnsOhnxResult>& hubs);
+    // URL update.cfg via mDNS invece di digitarla a mano (release.sh serve /
+    // serve_upload.py pubblicano _ohnx-sync._tcp con role="update"): su R36S
+    // non c'e' tastiera virtuale (beginTextInput() per EditUpdateUrl era un
+    // no-op silenzioso), su Switch resta comunque piu' veloce di swkbd. 0
+    // trovati -> ripiega su beginTextInput(EditUpdateUrl) (swkbd su Switch,
+    // messaggio + no-op su R36S).
+    void editUpdateUrlSmart();
     // Bulk F3: due-vie automatico + conflitti bloccanti. Ritorna true se ha
     // trasferito qualcosa (il chiamante rifresha i candidati).
     // Riga di piano bulk F3 (vedi remoteSyncBulk in ui_remotesync.cpp).
@@ -768,7 +803,23 @@ private:
     // Vero se nessun popup/modale e' aperto (gate per il popup first-config).
     bool anyPopupOpen() const;
     // Helpers per il nuovo flusso picker + 3 bottoni (evita spam di dialog per ogni gioco)
-    int pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates);
+    int pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates,
+                           const std::string& host, const std::string& token,
+                           const std::vector<ImportedGame>& localGames,
+                           const std::string& tmpDir);
+    // Glifi/overlay di stato sync (picker + progresso): st = codici RowSt di
+    // ui_remotesync.cpp.
+    // Esegue fn (solo rete, niente UI/mount) su un worker mostrando subito
+    // l'overlay "Connessione..." con le frecce che ruotano.
+    void runWithConnecting(const std::function<void()>& fn);
+    void drawSyncStroke(int x1, int y1, int x2, int y2, SDL_Color col);
+    void drawSyncRowGlyph(int st, int gx, int gy, float spin);
+    void drawBulkProgress(const std::string& headline, int mode,
+                          const std::vector<std::string>& labels,
+                          const std::vector<int>& states, int focus);
+    // Copia il save Switch nativo di gtype in dst (mount->copia->unmount, solo
+    // main thread). "" se non leggibile.
+    std::string resolveNativeSaveTmp(GameType gtype, const std::string& dst);
     int pickRemoteSyncAction(const SyncCandidate& c);
     // Login comune a remoteSyncTestRow() e openRemoteBox(): stesso device
     // gia' noto -> scansione LAN -> IP a mano -> credenziali a mano. Ritorna
@@ -1087,6 +1138,7 @@ private:
     // successivo, non ancora implementato.
     bool remoteDeviceAvailable_ = false;
     bool autoBootLaunched_ = false; // autoboot sync lanciato una volta (snapshot+resolve sul main)
+    bool autoBootNoServerPending_ = false; // kind=1 visto: riprova quando il device risulta vivo
     bool firstConfigDone_ = false; // firstcfg una volta per boot (mai ogni frame!)
     std::string remoteDeviceHost_, remoteDeviceToken_;
     // Vero se il device disponibile e' il SERVER (hub): niente box
@@ -1124,13 +1176,20 @@ private:
     float dockSlideVel_[MAX_DOCK_SLOTS] = {};
     void dockSpringStep(std::vector<DockSlot>& slots); // aggiorna dockSlide_ per frame
     // Tendine (vedi CollapseAnim): una per gruppo di voci che
-    // appaiono/scompaiono — Aspetto (Zoom/Menu radiale in Galleria),
-    // Sistema (Emulatore se rilevato), Aggiornamenti (Modifica se custom),
-    // Sviluppatore (righe da devRowList). Sostituisce i vecchi float
-    // appearanceCollapse_/Vel_ sparsi.
-    CollapseAnim appearanceAnim_;
+    // appaiono/scompaiono — Sistema (Emulatore se rilevato), Aggiornamenti
+    // (Modifica se custom). Aspetto/Sviluppatore/Sincronizzazione usano la
+    // GhostList<T> generica sotto (mai piu' una molla ad hoc a categoria:
+    // era la causa di un bug reale, una riga nuova aggiunta alle tre
+    // funzioni canoniche ma mai al ciclo di disegno separato di Aspetto,
+    // 2026-09-30).
     CollapseAnim emuAnim_;
     CollapseAnim modUrlAnim_;
+    // Tendina cat 1 Aspetto (stessa macchina generica delle altre tendine):
+    // righe logiche 0 Tema, 1 Lingua, 2 Layout [, 3 Zoom, 4 Menu radiale
+    // solo in Classico], 5 Stile boxart, 6 Animazione scambio, 7 Dock,
+    // 8 Stile box, 9 Reset dock.
+    GhostList<int> apG_;
+    std::vector<int> apShownList() const;
     // Tendina cat 5 (stessa macchina generica delle altre tendine).
     GhostList<DevRow> devG_;
     // Lista righe Sviluppatore da usare (transizione in corso o live).
@@ -1534,14 +1593,32 @@ private:
     void handleTradeListInput(const SDL_Event& event);
     void drawLearnsetPopup();
     void drawHeldOverlay();
-    // Header strip party (testo troncato) e X del mini pi (mini 24, pitch
-    // 28): stesso calcolo per drawPanel e overlay (la troncatura del testo
-    // spostava i mini su R36S). partyMiniX = -1 se il mini non entra nel
-    // pannello (draw lo salta).
-    std::string partyHeaderLeft(const std::string& boxName, int boxIdx, int totalBoxes,
-                                const std::string& ot, SDL_Color hdrColor);
-    int partyMiniX(int panelX, const std::string& boxName, int boxIdx, int totalBoxes,
-                   const std::string& ot, SDL_Color hdrColor, int pi);
+    // Pillola allenatore + party sulla STESSA riga (debloat 2026-09-29):
+    // pillola OT a sinistra (se il save ne ha uno), party subito dopo.
+    // partyRowLayout() e' l'UNICA fonte di verita' per dove comincia la
+    // riga party — usata sia da drawPanel() (che disegna la pillola) sia da
+    // drawHeldOverlay() (deve seguire il mini mentre tieni un Pokemon di
+    // party in mano): mai due calcoli separati dello stesso troncamento,
+    // era esattamente il bug storico del vecchio partyMiniX (sfasamento su
+    // R36S). otTextOut, se non nullptr, riceve il testo OT gia' troncato
+    // per starci insieme alle 6 icone party (che hanno sempre la priorita':
+    // il budget riservato al party non si tocca mai).
+    int partyRowLayout(int panelX, SaveFile* save, std::string* otTextOut = nullptr);
+    // X del mini di party pi (0-5) a partire da startX (il ritorno di
+    // partyRowLayout) — formula pura, mai dipendente da testo troncato a
+    // valle (era la causa dello sfasamento su R36S del vecchio partyMiniX).
+    int partySlotX(int startX, int pi) const;
+    void drawPartyRow(int startX, int y, SaveFile* save, int highlightIdx);
+    // Striscia puntini: posizione della box corrente fra tutte quelle del
+    // pannello, sempre visibile (a differenza dell'overlay box-view che va
+    // aperto apposta per le miniature vere).
+    void drawBoxDots(int panelX, int y, int current, int total, bool active);
+    // Sfondo unico per TUTTO il box (debloat 2026-09-29): un solo pannello
+    // arrotondato + pattern a puntini ripetuto (pitch indipendente dalla
+    // griglia, non deve mai coincidere con i confini degli slot) + un solo
+    // contorno che lo delimita — stile texture ripetuta dei giochi GBA,
+    // niente riquadri singoli che fanno capire quanti slot ci sono davvero.
+    void drawBoxBackground(int gridX, int gridY, int gridW, int gridH, int pattern, GameType gameType);
     void drawBoxViewOverlay();
     void drawBoxPreview(int boxIdx, int anchorX, int anchorY);
     void drawRadarChart(int cx, int cy, int radius, const int values[6], int maxVal);
@@ -1563,6 +1640,11 @@ private:
     void drawRect(int x, int y, int w, int h, SDL_Color color);
     void drawRectOutline(int x, int y, int w, int h, SDL_Color color, int thickness);
     void drawSpriteFit(int x, int y, int w, int h, SDL_Texture* tex);
+    // Disco pieno via scanline (stesso identico pattern ripetuto finora a
+    // mano in drawRoundSelect/badge numerati/puntini box): un solo posto da
+    // cui i "chip" circolari della nuova griglia box (puck sprite, badge
+    // genere/shiny/party) prendono la loro forma.
+    void drawDisc(int cx, int cy, int r, SDL_Color color, Uint8 alpha = 255);
     void drawRoundRect(int x, int y, int w, int h, int r, SDL_Color color);
     // Come drawRoundRect() ma con un riempimento a gradiente orizzontale
     // (left -> right), stessa sagoma con angoli arrotondati esatti: una

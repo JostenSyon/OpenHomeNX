@@ -9,6 +9,7 @@
 #include "app_version.h"
 #include "move_types.h"
 #include "update_net.h"
+#include "settings_cfg.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -95,6 +96,11 @@ void UI::freeSprites() {
             SDL_DestroyTexture(tex);
     }
     typeSpriteCache_.clear();
+    for (auto& [id, tex] : wallpaperTileCache_) {
+        if (tex)
+            SDL_DestroyTexture(tex);
+    }
+    wallpaperTileCache_.clear();
     for (auto& [tok, tex] : buttonGlyphCache_) {
         if (tex)
             SDL_DestroyTexture(tex);
@@ -160,6 +166,28 @@ SDL_Texture* UI::getTypeSprite(uint8_t typeId) {
     path = std::string("romfs:/types/") + filename;
     SDL_Texture* tex = IMG_LoadTexture(renderer_, path.c_str());
     typeSpriteCache_[typeId] = tex;
+    return tex;
+}
+
+// Tile wallpaper (32x32 bianco su trasparente, generate da un batch esterno
+// — vedi devtools/tiles/): un file per indice 0..Bank::WALLPAPER_COUNT-1,
+// caricato pigro e messo in cache come le altre texture di questo file.
+SDL_Texture* UI::getWallpaperTile(int idx) {
+    static const char* kFiles[Bank::WALLPAPER_COUNT] = {
+        "wp_01_forest.png", "wp_02_city.png", "wp_03_desert.png", "wp_04_savanna.png",
+        "wp_05_crag.png", "wp_06_volcano.png", "wp_07_snow.png", "wp_08_cave.png",
+        "wp_09_beach.png", "wp_10_seafloor.png", "wp_11_river.png", "wp_12_sky.png",
+        "wp_13_polkadot.png", "wp_14_checks.png", "wp_15_machine.png", "wp_16_simple.png",
+    };
+    if (idx < 0 || idx >= Bank::WALLPAPER_COUNT) return nullptr;
+    auto it = wallpaperTileCache_.find(idx);
+    if (it != wallpaperTileCache_.end())
+        return it->second;
+
+    std::string path = std::string("romfs:/wallpapers/") + kFiles[idx];
+    SDL_Texture* tex = IMG_LoadTexture(renderer_, path.c_str());
+    if (tex) SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    wallpaperTileCache_[idx] = tex;
     return tex;
 }
 
@@ -244,6 +272,18 @@ void UI::drawRoundSelect(int cx, int cy, int r, bool focused) {
         disc(r + 3, T().cursor);
     }
     disc(r, T().panelBg);
+}
+
+// Disco pieno via scanline: stessa formula ripetuta a mano in vari punti
+// (drawRoundSelect, badge numerati, puntini box) — un solo posto per i
+// "chip" circolari della griglia box ridisegnata (puck sprite, badge
+// genere/shiny/party).
+void UI::drawDisc(int cx, int cy, int r, SDL_Color color, Uint8 alpha) {
+    SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, alpha);
+    for (int dy = -r; dy <= r; dy++) {
+        int dx = static_cast<int>(std::sqrt((double)(r * r - dy * dy)));
+        SDL_RenderDrawLine(renderer_, cx - dx, cy + dy, cx + dx, cy + dy);
+    }
 }
 
 void UI::drawRectOutline(int x, int y, int w, int h, SDL_Color color, int thickness) {
@@ -495,7 +535,7 @@ void UI::drawTextCentered(const std::string& text, int cx, int cy, SDL_Color col
 // ritorna una stringa vuota e after resta indefinito.
 static std::string matchHintToken(const std::string& seg, size_t& after) {
     static const std::string kTokens[] = {
-        "ZL+ZR", "ZL/ZR", "L/R", "ZL", "ZR", "YY", "A", "B", "X", "Y", "L", "R", "+", "-"
+        "ZL+ZR", "ZL/ZR", "L/R", "ZL", "ZR", "D-Pad", "YY", "A", "B", "X", "Y", "L", "R", "+", "-"
     };
     for (const auto& tok : kTokens) {
         size_t tlen = tok.size();
@@ -515,7 +555,15 @@ static bool isCircleGlyphToken(const std::string& t) {
     return t == "A" || t == "B" || t == "X" || t == "Y" || t == "+" || t == "-";
 }
 
+// D-Pad: croce direzionale disegnata come forma, non testo dentro una
+// pillola — a differenza degli altri token non ha un'etichetta sopra
+// (il disegno stesso la rende riconoscibile, come sul controller vero).
+static bool isCrossGlyphToken(const std::string& t) {
+    return t == "D-Pad";
+}
+
 int UI::buttonGlyphWidth(const std::string& token) {
+    if (isCrossGlyphToken(token)) return 22;
     static const SDL_Color label{25, 25, 25, 255};
     const auto& e = getTextEntry(token, fontSmall_, label);
     if (isCircleGlyphToken(token)) return std::max(20, e.h + 8);
@@ -548,9 +596,21 @@ SDL_Texture* UI::getButtonGlyphShapeTexture(const std::string& token, int w, int
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 0);
     SDL_RenderClear(renderer_);
-    int r = th / 2; // cerchio se tw==th, pillola altrimenti -- stessa regola di drawButtonGlyph
-    drawRoundRect(0, 0, tw, th, r, fill);
-    drawRoundRectOutline(0, 0, tw, th, r, outline, SS);
+    if (isCrossGlyphToken(token)) {
+        // Croce direzionale: due barre arrotondate perpendicolari che si
+        // incrociano al centro, stesso riempimento/contorno degli altri
+        // glifi cosi' la famiglia resta coerente a vista.
+        int armW = tw * 2 / 5;
+        int armR = armW / 3;
+        drawRoundRect(0, (th - armW) / 2, tw, armW, armR, fill);
+        drawRoundRect((tw - armW) / 2, 0, armW, th, armR, fill);
+        drawRoundRectOutline(0, (th - armW) / 2, tw, armW, armR, outline, SS);
+        drawRoundRectOutline((tw - armW) / 2, 0, armW, th, armR, outline, SS);
+    } else {
+        int r = th / 2; // cerchio se tw==th, pillola altrimenti -- stessa regola di drawButtonGlyph
+        drawRoundRect(0, 0, tw, th, r, fill);
+        drawRoundRectOutline(0, 0, tw, th, r, outline, SS);
+    }
     SDL_SetRenderTarget(renderer_, prevTarget);
 
     SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear);
@@ -560,20 +620,27 @@ SDL_Texture* UI::getButtonGlyphShapeTexture(const std::string& token, int w, int
 
 void UI::drawButtonGlyph(const std::string& token, int cx, int cy) {
     static const SDL_Color label{25, 25, 25, 255};
-    const auto& e = getTextEntry(token, fontSmall_, label);
     int w, h;
-    if (isCircleGlyphToken(token)) {
-        w = h = std::max(20, e.h + 8);
+    if (isCrossGlyphToken(token)) {
+        w = h = 22;
     } else {
-        w = e.w + 14;
-        h = std::max(20, e.h + 6);
+        const auto& e = getTextEntry(token, fontSmall_, label);
+        if (isCircleGlyphToken(token)) {
+            w = h = std::max(20, e.h + 8);
+        } else {
+            w = e.w + 14;
+            h = std::max(20, e.h + 6);
+        }
     }
     SDL_Texture* shape = getButtonGlyphShapeTexture(token, w, h);
     if (shape) {
         SDL_Rect dst{cx - w / 2, cy - h / 2, w, h};
         SDL_RenderCopy(renderer_, shape, nullptr, &dst);
     }
-    drawTextCentered(token, cx, cy, label, fontSmall_);
+    // La croce direzionale non ha etichetta: il disegno la rende gia'
+    // riconoscibile, come sul controller vero.
+    if (!isCrossGlyphToken(token))
+        drawTextCentered(token, cx, cy, label, fontSmall_);
 }
 
 // Nucleo condiviso: spezza msg sulle run di 2+ spazi (il separatore che ogni
@@ -725,40 +792,141 @@ void UI::invalidateSlotDisplay(Panel panel, int box) {
     slotDisplayCache_.erase(BoxDisplayKey{panel, box});
 }
 
-void UI::drawSlot(int x, int y, const SlotDisplay& sd, bool isCursor, int selectOrder,
-                  int highlightState, bool isParty) {
-    SDL_Color bgColor;
-    if (sd.empty) {
-        bgColor = T().slotEmpty;
-    } else if (sd.egg) {
-        bgColor = T().slotEgg;
+// Sfuma un colore di delta (positivo = piu' chiaro, negativo = piu' scuro),
+// canale per canale, clampato — per il tono-su-tono di puck/badge della
+// nuova card box senza dover aggiungere colori dedicati per ogni tema.
+static SDL_Color shadeColor(SDL_Color c, int delta) {
+    auto clamp = [](int v) { return static_cast<Uint8>(std::max(0, std::min(255, v))); };
+    return SDL_Color{clamp(c.r + delta), clamp(c.g + delta), clamp(c.b + delta), c.a};
+}
+
+// Ellisse piena inclinata di un angolo arbitrario (cosA/sinA precalcolati
+// dal chiamante, niente trig qui dentro — angoli fissi come cos/sin(30°)
+// restano costanti letterali, mai M_PI che su devkitPro non e' garantito),
+// riempita per righe risolvendo l'equazione dell'ellisse ruotata come
+// quadratica in x — stesso approccio scanline delle altre forme in questo
+// file (drawDisc, drawRoundRect), niente poligono GPU per un'ombra cosi'
+// piccola. a/b sono i due semiassi (a lungo la diagonale, b perpendicolare).
+static void fillEllipseTilted(SDL_Renderer* renderer, int cx, int cy, int a, int b,
+                              double cosA, double sinA, SDL_Color color) {
+    if (a < 1) a = 1;
+    if (b < 1) b = 1;
+    double invA2 = 1.0 / (double)(a * a);
+    double invB2 = 1.0 / (double)(b * b);
+    double coeffDx2 = cosA * cosA * invA2 + sinA * sinA * invB2;
+    double coeffDy2 = sinA * sinA * invA2 + cosA * cosA * invB2;
+    double coeffCross = 2.0 * cosA * sinA * (invA2 - invB2);
+    int reach = a + b; // limite superiore semplice, sempre >= sqrt(a^2+b^2)
+    SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+    for (int dy = -reach; dy <= reach; dy++) {
+        double A = coeffDx2;
+        double B = coeffCross * dy;
+        double C = coeffDy2 * (double)dy * dy - 1.0;
+        double disc = B * B - 4 * A * C;
+        if (disc < 0) continue;
+        double sq = std::sqrt(disc);
+        double rx1 = (-B - sq) / (2 * A);
+        double rx2 = (-B + sq) / (2 * A);
+        int ix1 = static_cast<int>(std::floor(std::min(rx1, rx2)));
+        int ix2 = static_cast<int>(std::ceil(std::max(rx1, rx2)));
+        SDL_RenderDrawLine(renderer, cx + ix1, cy + dy, cx + ix2, cy + dy);
+    }
+}
+
+// Sfondo unico per TUTTO il box (debloat 2026-09-29, idea: "wallpaper come
+// nei giochi veri, non un solo pattern fisso — erba/acqua/sabbia/cielo"):
+// un solo pannello arrotondato invece di un riquadro per slot, un pattern
+// procedurale ripetuto (pitch FISSO indipendente da CELL_W/CELL_H, mai un
+// multiplo esatto della cella, altrimenti il pattern finirebbe comunque per
+// disegnare i confini degli slot), un solo contorno che delimita l'intera
+// area. pattern e' 0..Bank::WALLPAPER_COUNT-1 (persistito per box lato
+// banca — vedi Bank::wallpaperFor — o box%WALLPAPER_COUNT lato save nativo,
+// mai persistito: cambiare il formato di ogni save family e' fuori scala).
+// Aspetto -> Stile box (debloat 2026-09-30, tre modi invece di uno forzato):
+// 0=Classico (piatto, tema, come pkHouse — nessuna texture, per chi non
+// vuole distrazioni), 1=Retro (tile ripetute stile GBA, vedi sotto),
+// 2=Galleria (stesso colore/gradiente derivato dalla copertina che usa il
+// pannello "vetro" della Galleria — gameAccentCache_, popolato in
+// ui_selectors.cpp, mai duplicato qui). gameType serve solo al modo 2.
+void UI::drawBoxBackground(int gridX, int gridY, int gridW, int gridH, int pattern, GameType gameType) {
+    int r = std::max(8, CELL_W / 5);
+    int style = Settings::boxStyle();
+    SDL_Color bg;
+
+    if (style == 2) {
+        auto acIt = gameAccentCache_.find(gameType);
+        bg = (acIt != gameAccentCache_.end()) ? acIt->second : flatBgColorFor(gameType);
+        drawRoundRectGradientH(gridX, gridY, gridW, gridH, r, bg, SDL_Color{0, 0, 0, 255});
     } else {
-        bgColor = T().slotFull;
+        bg = T().slotFull;
+        drawRoundRect(gridX, gridY, gridW, gridH, r, bg);
+
+        if (style == 1) {
+            // Tile a colori fissi (secondo batch, devtools/png_rgb/): niente
+            // color-mod — il colore e' gia' nel PNG, come nei giochi veri.
+            // Sempre ATTACCATE (seamless, mai un gap fra una ripetizione e
+            // l'altra: il tentativo con lo spazio tra le tile le rendeva
+            // incomprensibili, feedback diretto). Per renderle meno fitte si
+            // ingrandisce la tile stessa (meno ripetizioni sulla stessa
+            // area), non la si separa. Alpha ridotta parecchio (130 -> 70):
+            // ancora "ipnotiche"/distraenti a piena saturazione, la citta'
+            // in particolare (feedback diretto) — molto piu' appannate
+            // cosi', restano un wallpaper riconoscibile ma smorzato, mai in
+            // competizione visiva col contenuto del box.
+            SDL_Texture* tile = getWallpaperTile(pattern);
+            if (tile) {
+                SDL_SetTextureAlphaMod(tile, 70);
+                SDL_Rect clip = {gridX, gridY, gridW, gridH};
+                SDL_RenderSetClipRect(renderer_, &clip);
+                const int tileSize = 56; // 32px sorgente scalata su, meno ripetizioni
+                for (int py = gridY; py < gridY + gridH; py += tileSize) {
+                    for (int px = gridX; px < gridX + gridW; px += tileSize) {
+                        SDL_Rect dst = {px, py, tileSize, tileSize};
+                        SDL_RenderCopy(renderer_, tile, nullptr, &dst);
+                    }
+                }
+                SDL_RenderSetClipRect(renderer_, nullptr);
+                SDL_SetTextureAlphaMod(tile, 255);
+            }
+        }
     }
 
-    // Slot background
-    drawRect(x, y, CELL_W, CELL_H, bgColor);
+    drawRoundRectOutline(gridX, gridY, gridW, gridH, r, shadeColor(bg, -40), 2);
+}
+
+void UI::drawSlot(int x, int y, const SlotDisplay& sd, bool isCursor, int selectOrder,
+                  int highlightState, bool isParty) {
+    // Sfondo NON piu' per singolo slot (debloat 2026-09-29): un solo box
+    // condiviso lo disegna gia' drawBoxBackground(), texture ripetuta stile
+    // GBA — qui restano solo i contorni di stato (party/ricerca/selezione/
+    // cursore) e il contenuto (sprite/nome/pillola/badge). bgColor e' il
+    // tono di riferimento per le tinte di ombra/pillola/badge, non un
+    // riquadro riempito: prima cambiava per slot vuoto/pieno/uovo, ora e'
+    // sempre lo stesso tono dello sfondo condiviso, altrimenti le tinte non
+    // si abbinerebbero davvero a quello che c'e' davvero dietro.
+    SDL_Color bgColor = T().slotFull;
+    int cellR = std::max(6, CELL_W / 6);
 
     // LGPE party member outline
     if (isParty)
-        drawRectOutline(x + 1, y + 1, CELL_W - 2, CELL_H - 2, T().partyMark, 2);
+        drawRoundRectOutline(x + 1, y + 1, CELL_W - 2, CELL_H - 2, cellR, T().partyMark, 2);
 
     // Search match outline (drawn early so it frames the slot content)
     if (highlightState == 1)
-        drawRectOutline(x + 1, y + 1, CELL_W - 2, CELL_H - 2, T().searchMatch, 2);
+        drawRoundRectOutline(x + 1, y + 1, CELL_W - 2, CELL_H - 2, cellR, T().searchMatch, 2);
 
     // Selection outline (drawn before cursor so cursor overlays it)
     if (selectOrder > 0) {
         SDL_Color selColor = positionPreserve_ ? T().selectedPos : T().selected;
-        drawRectOutline(x + 1, y + 1, CELL_W - 2, CELL_H - 2, selColor, 2);
+        drawRoundRectOutline(x + 1, y + 1, CELL_W - 2, CELL_H - 2, cellR, selColor, 2);
     }
 
     // Cursor highlight
     if (isCursor)
-        drawRectOutline(x, y, CELL_W, CELL_H, T().cursor, 3);
+        drawRoundRectOutline(x, y, CELL_W, CELL_H, cellR, T().cursor, 3);
 
     if (!sd.empty) {
-        // Draw sprite centered in top portion of cell (form-aware, shiny variant if available)
+        // Draw sprite top-anchored in the cell, form-aware, shiny variant if available
         SDL_Texture* sprite = nullptr;
         if (sd.egg) {
             sprite = getSprite(0);
@@ -769,28 +937,47 @@ void UI::drawSlot(int x, int y, const SlotDisplay& sd, bool isCursor, int select
             sprite = getSprite(sd.species, sd.form);
         }
 
+        int dstW = SPRITE_SIZE, dstH = SPRITE_SIZE;
+        int sprX = x + (CELL_W - SPRITE_SIZE) / 2;
+        int sprY = y + 4;
         if (sprite) {
             int texW, texH;
             SDL_QueryTexture(sprite, nullptr, nullptr, &texW, &texH);
-
-            int dstW, dstH;
             if (texW > 0 && texH > 0) {
                 float scale = std::min(static_cast<float>(SPRITE_SIZE) / texW,
                                        static_cast<float>(SPRITE_SIZE) / texH);
                 dstW = static_cast<int>(texW * scale);
                 dstH = static_cast<int>(texH * scale);
-            } else {
-                dstW = SPRITE_SIZE;
-                dstH = SPRITE_SIZE;
             }
+            sprX = x + (CELL_W - dstW) / 2;
+            sprY = y + 4 + (SPRITE_SIZE - dstH) / 2;
+        }
 
-            int sprX = x + (CELL_W - dstW) / 2;
-            int sprY = y + 4 + (SPRITE_SIZE - dstH) / 2;
+        // Piccola ombra ellittica sotto lo sprite (non un puck a tutta
+        // altezza: un mon "appoggiato" nel box, non un cerchio colorato
+        // dietro) — quasi un cerchio schiacciato, non piu' allungata come il
+        // primo tentativo, inclinata solo 30 gradi (era 45, troppo). Sotto
+        // al bordo del bounding box: molti sprite hanno margine trasparente
+        // sotto ai piedi dentro il proprio canvas.
+        static const double kCos30 = 0.8660254038, kSin30 = 0.5;
+        int shadowA = std::max(5, dstW * 2 / 7);       // semiasse lungo (diagonale)
+        int shadowB = std::max(4, shadowA * 3 / 4);    // semiasse corto, vicino ad a
+        int shadowCx = sprX + dstW / 2;
+        int shadowCy = sprY + dstH * 97 / 100;
+        // Posizione confermata buona, ma troppo scura a piena opacita'
+        // (feedback diretto) — alpha esplicita invece di ereditare quella
+        // (255) di bgColor.
+        SDL_Color shadowCol = shadeColor(bgColor, -22);
+        shadowCol.a = 130;
+        fillEllipseTilted(renderer_, shadowCx, shadowCy, shadowA, shadowB,
+                          kCos30, kSin30, shadowCol);
+
+        if (sprite) {
             SDL_Rect dst = {sprX, sprY, dstW, dstH};
             SDL_RenderCopy(renderer_, sprite, nullptr, &dst);
         }
 
-        // Species name below sprite — normalize all-caps Gen3 nicknames to Title Case
+        // Species name below the sprite — normalize all-caps Gen3 nicknames to Title Case
         std::string dispName = sd.name;
         bool allCaps = !dispName.empty();
         for (char c : dispName) if (c >= 'a' && c <= 'z') { allCaps = false; break; }
@@ -798,19 +985,45 @@ void UI::drawSlot(int x, int y, const SlotDisplay& sd, bool isCursor, int select
             for (size_t i = 1; i < dispName.size(); ++i) dispName[i] = (char)tolower((unsigned char)dispName[i]);
         }
         SDL_Color nameColor = sd.shiny ? T().shiny : T().text;
-        drawTextCentered(dispName, x + CELL_W / 2, y + SPRITE_SIZE + 10, nameColor, fontSmall_);
+        int nameY = y + SPRITE_SIZE + 10;
+        // Una placca piena dietro al nome stonava con gli sfondi a colori
+        // (Galleria in particolare — feedback diretto: "un contorno colorato
+        // che non sta bene"). Sostituita con una piccola ombra sul testo
+        // stesso (contrasto automatico dal tema, vedi shadowForText): basta
+        // per restare leggibile senza un riquadro sopra il wallpaper.
+        SDL_Color nameShadow = shadowForText(nameColor, 200);
+        drawTextCentered(dispName, x + CELL_W / 2 + 1, nameY + 1, nameShadow, fontSmall_);
+        drawTextCentered(dispName, x + CELL_W / 2, nameY, nameColor, fontSmall_);
 
-        // Level at the bottom
+        // Livello come testo con piccola ombra (non piu' una pillola piena:
+        // il riquadro colorato stonava con gli sfondi a colori, stesso
+        // feedback del nome sopra) — ancorato al fondo cella, non impilato
+        // sotto il nome: cosi' non dipende da quanto e' alto il font su
+        // ciascuna piattaforma. Solo Switch: su R36S la cella e' troppo
+        // piccola per nome+livello leggibili entrambi (feedback diretto),
+        // meglio il nome da solo.
+#ifndef OH_LINUX
         if (!sd.egg) {
             std::string lvlStr = i18n::get(StrKey::LvPrefix) + std::to_string(sd.level);
-            drawTextCentered(lvlStr, x + CELL_W / 2, y + CELL_H - 12, T().textDim, fontSmall_);
+            int lvlCx = x + CELL_W / 2;
+            int lvlY = y + CELL_H - 12;
+            SDL_Color lvlShadow = shadowForText(T().textDim, 200);
+            drawTextCentered(lvlStr, lvlCx + 1, lvlY + 1, lvlShadow, fontSmall_);
+            drawTextCentered(lvlStr, lvlCx, lvlY, T().textDim, fontSmall_);
         }
+#endif
 
-        // Gender indicator (top-right corner)
-        if (sd.gender == 0)
-            drawText("\xe2\x99\x82", x + CELL_W - 16, y + 2, T().genderMale, fontSmall_);
-        else if (sd.gender == 1)
-            drawText("\xe2\x99\x80", x + CELL_W - 16, y + 2, T().genderFemale, fontSmall_);
+        // Gender indicator (top-right corner) — via il dischetto pieno
+        // dietro (stesso motivo di nome/livello: stonava sugli sfondi a
+        // colori). E' gia' un simbolo colorato di suo, non serve una placca
+        // per leggerlo: solo una piccola ombra, come il testo sopra.
+        if (sd.gender == 0 || sd.gender == 1) {
+            int bx = x + CELL_W - 12, by = y + 11;
+            SDL_Color genderColor = sd.gender == 0 ? T().genderMale : T().genderFemale;
+            const char* glyph = sd.gender == 0 ? "\xe2\x99\x82" : "\xe2\x99\x80";
+            drawTextCentered(glyph, bx + 1, by + 1, shadowForText(genderColor, 200), fontSmall_);
+            drawTextCentered(glyph, bx, by, genderColor, fontSmall_);
+        }
 
         // Shiny / Alpha icon (top-left corner)
         SDL_Texture* statusIcon = nullptr;
@@ -822,7 +1035,9 @@ void UI::drawSlot(int x, int y, const SlotDisplay& sd, bool isCursor, int select
             statusIcon = iconAlpha_;
 
         if (statusIcon) {
-            SDL_Rect iconDst = {x + 2, y + 2, 14, 14};
+            int bx = x + 11, by = y + 11;
+            drawDisc(bx, by, 9, shadeColor(bgColor, -10));
+            SDL_Rect iconDst = {bx - 7, by - 7, 14, 14};
             SDL_RenderCopy(renderer_, statusIcon, nullptr, &iconDst);
         }
 
@@ -831,7 +1046,9 @@ void UI::drawSlot(int x, int y, const SlotDisplay& sd, bool isCursor, int select
         if (isParty) {
             SDL_Texture* ballTex = getBallSprite(sd.ball ? sd.ball : 4);
             if (ballTex) {
-                SDL_Rect ballDst = {x + CELL_W - 20, y + CELL_H - 20, 16, 16};
+                int bx = x + CELL_W - 14, by = y + CELL_H - 14;
+                drawDisc(bx, by, 11, shadeColor(bgColor, -10));
+                SDL_Rect ballDst = {bx - 8, by - 8, 16, 16};
                 SDL_RenderCopy(renderer_, ballTex, nullptr, &ballDst);
             }
         }
@@ -847,130 +1064,203 @@ void UI::drawSlot(int x, int y, const SlotDisplay& sd, bool isCursor, int select
         int cy = y + CELL_H / 2;
 
         SDL_Color badgeColor = positionPreserve_ ? T().selectedPos : T().selected;
-        SDL_SetRenderDrawColor(renderer_, badgeColor.r, badgeColor.g, badgeColor.b, 220);
-        for (int dy2 = -badgeR; dy2 <= badgeR; dy2++) {
-            int dx2 = static_cast<int>(std::sqrt(badgeR * badgeR - dy2 * dy2));
-            SDL_RenderDrawLine(renderer_, cx - dx2, cy + dy2, cx + dx2, cy + dy2);
-        }
+        drawDisc(cx, cy, badgeR, badgeColor, 220);
         drawTextCentered(num, cx, cy, T().textOnBadge, font_);
     }
 
     // Search dim overlay (drawn last so it covers everything)
     if (highlightState == -1)
-        drawRect(x, y, CELL_W, CELL_H, T().searchDim);
+        drawRoundRect(x, y, CELL_W, CELL_H, cellR, T().searchDim);
 }
 
-std::string UI::partyHeaderLeft(const std::string& boxName, int boxIdx, int totalBoxes,
-                                const std::string& ot, SDL_Color hdrColor) {
-    std::string left = boxName + " (" + std::to_string(boxIdx + 1) + "/" + std::to_string(totalBoxes) + ")";
-    left += " · OT " + ot;
-    int tw = getTextEntry(left, fontSmall_, hdrColor).w;
-    // Never collide with the minis: truncate the text first.
-    int maxLeftW = PANEL_W - 90 - 6 * 28;
-    while (left.size() > 5 && tw > maxLeftW) {
-        left = left.substr(0, left.size() - 5) + "(..)";
-        tw = getTextEntry(left, fontSmall_, hdrColor).w;
+// Riga puntini in fondo al pannello, sotto la griglia (stile paginazione
+// iOS): dove si e' rispetto a TUTTE le box, sempre visibile (a differenza
+// dell'overlay box-view, che va aperto apposta per vedere le miniature
+// vere). Pitch dinamico cosi' regge sia le 8 box di un GB/GBC sia le 30+ di
+// una banca cross-gen senza uscire dal pannello. Nessun conteggio testuale
+// qui: l'occupazione la mostra gia' il badge in alto.
+void UI::drawBoxDots(int panelX, int y, int current, int total, bool active) {
+    if (total <= 1) return;
+    int maxW = PANEL_W - 24;
+    int spacing = std::max(3, std::min(9, maxW / total));
+    int dotD = std::max(2, spacing - 3);
+    int totalW = total * spacing;
+    int startX = panelX + (PANEL_W - totalW) / 2 + spacing / 2;
+    for (int i = 0; i < total; i++) {
+        int cx = startX + i * spacing;
+        bool isCurrent = (i == current);
+        int r = isCurrent ? dotD / 2 + 1 : dotD / 2;
+        if (r < 1) r = 1;
+        SDL_Color c = isCurrent ? (active ? T().cursor : T().text) : T().textDim;
+        Uint8 a = isCurrent ? 255 : 140;
+        SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, a);
+        for (int dy = -r; dy <= r; dy++) {
+            int dx = static_cast<int>(std::sqrt((double)(r * r - dy * dy)));
+            SDL_RenderDrawLine(renderer_, cx - dx, y + dy, cx + dx, y + dy);
+        }
     }
-    return left;
 }
 
-int UI::partyMiniX(int panelX, const std::string& boxName, int boxIdx, int totalBoxes,
-                   const std::string& ot, SDL_Color hdrColor, int pi) {
-    std::string left = partyHeaderLeft(boxName, boxIdx, totalBoxes, ot, hdrColor);
-    int tw = getTextEntry(left, fontSmall_, hdrColor).w;
-    int mx = panelX + 45 + tw + 12 + pi * 28;
-    if (mx + 24 > panelX + PANEL_W - 20) return -1;
-    return mx;
+// Pillola OT + party sulla STESSA riga (debloat 2026-09-29): la pillola OT
+// prende quello che avanza dopo aver riservato SEMPRE le 6 icone party per
+// intero (mai il contrario) — cosi' il party non sparisce mai, al massimo
+// l'OT si tronca di piu'. UNICA fonte di verita' per dove comincia il
+// party: drawPanel() (disegna la pillola) e drawHeldOverlay() (segue il
+// mini mentre lo tieni in mano) devono vedere lo stesso numero, o si
+// sfasano esattamente come il vecchio partyMiniX() su R36S.
+int UI::partyRowLayout(int panelX, SaveFile* save, std::string* otTextOut) {
+    const int leftMargin = 8, gap = 8, rightMargin = 8, pillPad = 12;
+    if (otTextOut) otTextOut->clear();
+    if (!save || save->dsOtName().empty())
+        return panelX + leftMargin;
+
+    std::string otText = "OT " + save->dsOtName();
+    int partyMinW = 6 * PARTY_ICON + 5 * 6;
+    int maxPillW = PANEL_W - leftMargin - partyMinW - gap - rightMargin - pillPad;
+    if (maxPillW < 16) maxPillW = 16;
+    int tw = getTextEntry(otText, fontSmall_, T().textDim).w;
+    while ((int)otText.size() > 5 && tw > maxPillW) {
+        otText = otText.substr(0, otText.size() - 5) + "(..)";
+        tw = getTextEntry(otText, fontSmall_, T().textDim).w;
+    }
+    if (otTextOut) *otTextOut = otText;
+    return panelX + leftMargin + tw + pillPad + gap;
+}
+
+// X del mini di party pi (0-5) a partire da startX (il ritorno di
+// partyRowLayout) — formula pura, mai dipendente da testo troncato a valle
+// (era la causa dello sfasamento su R36S del vecchio partyMiniX()).
+int UI::partySlotX(int startX, int pi) const {
+    const int gap = 6;
+    return startX + pi * (PARTY_ICON + gap);
+}
+
+// Party come riga propria, universale (qualsiasi save con save->hasParty(),
+// non piu' legato a dsOtName() non vuoto: "ds" era solo il nome storico del
+// campo, il party e' sempre stato generico dietro le quinte). Stessa logica
+// di placeholder/dim del vecchio strip header, solo icone piu' grandi.
+void UI::drawPartyRow(int startX, int y, SaveFile* save, int highlightIdx) {
+    if (!save) return;
+    const auto& party = save->dsParty();
+    SDL_Texture* emptyFallback = iconBoxEmpty_;
+    for (int pi = 0; pi < 6; pi++) {
+        int mx = partySlotX(startX, pi);
+        bool isEmpty = (pi >= (int)party.size() || party[pi].isEmpty());
+        SDL_Texture* tex = nullptr;
+        if (!isEmpty) {
+            // Le uova mostrano il guscio, non la specie interna (stesso fix
+            // "Ditto diventa uovo" del vecchio strip).
+            if (party[pi].isEgg())
+                tex = getSprite(0);
+            if (!tex) tex = getSprite(party[pi].species(), party[pi].form());
+            if (!tex) tex = getSprite(party[pi].species(), 0);
+            if (!tex) tex = getBallSprite(party[pi].ball());
+            if (!tex) tex = getBallSprite(4);
+        } else {
+            tex = getBallSprite(4);
+            if (!tex) tex = emptyFallback;
+        }
+        SDL_Rect cell = {mx, y, PARTY_ICON, PARTY_ICON};
+        if (tex) {
+            if (isEmpty) {
+                SDL_SetTextureColorMod(tex, 110, 110, 110);
+                SDL_SetTextureAlphaMod(tex, 110);
+            }
+            drawSpriteFit(cell.x, cell.y, cell.w, cell.h, tex);
+            if (isEmpty) {
+                SDL_SetTextureColorMod(tex, 255, 255, 255);
+                SDL_SetTextureAlphaMod(tex, 255);
+                SDL_SetRenderDrawColor(renderer_, 110, 110, 110, 90);
+                SDL_RenderDrawRect(renderer_, &cell);
+            }
+        }
+        if (pi == highlightIdx) {
+            SDL_SetRenderDrawColor(renderer_, T().cursor.r, T().cursor.g, T().cursor.b, 255);
+            SDL_RenderDrawRect(renderer_, &cell);
+        }
+    }
 }
 
 void UI::drawPanel(int panelX, const std::string& boxName, int boxIdx,
                    int totalBoxes, bool isActive, SaveFile* save, Bank* bank, int box,
                    Panel panelId) {
-    // Panel background
-    drawRect(panelX, 0, PANEL_W, SCREEN_H - 35, T().panelBg);
+    // Niente piu' un riquadro piatto dietro tutto il pannello (debloat
+    // 2026-09-29): sopra e sotto al box (titolo, allenatore+party, puntini)
+    // galleggiano direttamente sullo sfondo dell'app, senza una cornice
+    // unica — "un brutto riquadro a sfondo monocolore" (feedback diretto).
+    // Gli elementi che avevano gia' un loro contorno (pillole L/R, pillola
+    // allenatore, box wallpaper) restano invariati, sono i soli con uno
+    // sfondo proprio adesso. hdrColor usa T().text invece di T().boxName:
+    // quel colore era tarato per stare su T().panelBg (il riquadro appena
+    // tolto), su T().bg direttamente in alcuni temi chiari (Ocean/Forest/
+    // Rose) sarebbe poco leggibile.
+    SDL_Color hdrColor = isActive ? T().text : T().textDim;
 
-    // Box name header with arrows
-    SDL_Color hdrColor = isActive ? T().boxName : T().textDim;
-    // DS identity strip: OT + party minis in the header row (no grid change).
-    // Only for saves that carry it (dsOtName_); every other game keeps the
-    // classic centered header.
-    bool showDsStrip = save && !save->dsOtName().empty();
-    if (showDsStrip) {
-        drawTextCentered("<", panelX + 20, BOX_HDR_Y + BOX_HDR_H / 2, T().arrow, font_);
-        std::string left = partyHeaderLeft(boxName, boxIdx, totalBoxes, save->dsOtName(), hdrColor);
-        drawText(left, panelX + 45, BOX_HDR_Y + (BOX_HDR_H - 14) / 2, hdrColor, fontSmall_);
-        const auto& party = save->dsParty();
-        // Party boxes always visible (6 slots) even when empty — serve da target per drop quando party è vuoto
-        {
-            SDL_Texture* emptyFallback = iconBoxEmpty_;
-            for (int pi = 0; pi < 6; pi++) {
-                int mx = partyMiniX(panelX, boxName, boxIdx, totalBoxes, save->dsOtName(), hdrColor, pi);
-                if (mx < 0) continue;
-                bool isEmpty = (pi >= (int)party.size() || party[pi].isEmpty());
-                SDL_Texture* tex = nullptr;
-                if (!isEmpty) {
-                    // Le uova mostrano il guscio, non la specie interna: senza
-                    // questo check un uovo sembrava il mon che contiene (bug
-                    // "Ditto diventa uovo" — era un uovo vero fin dall'inizio).
-                    if (party[pi].isEgg())
-                        tex = getSprite(0);
-                    if (!tex) tex = getSprite(party[pi].species(), party[pi].form());
-                    if (!tex) tex = getSprite(party[pi].species(), 0);
-                    if (!tex) tex = getBallSprite(party[pi].ball());
-                    if (!tex) tex = getBallSprite(4);
-                } else {
-                    tex = getBallSprite(4);
-                    if (!tex) tex = emptyFallback;
-                }
-                if (tex && mx + 24 <= panelX + PANEL_W - 20) {
-                    SDL_Rect cell = {mx, BOX_HDR_Y + (BOX_HDR_H - 24) / 2, 24, 24};
-                    if (isEmpty) {
-                        SDL_SetTextureColorMod(tex, 110, 110, 110);
-                        SDL_SetTextureAlphaMod(tex, 110);
-                    }
-                    drawSpriteFit(cell.x, cell.y, cell.w, cell.h, tex);
-                    if (isEmpty) {
-                        SDL_SetTextureColorMod(tex, 255, 255, 255);
-                        SDL_SetTextureAlphaMod(tex, 255);
-                        SDL_SetRenderDrawColor(renderer_, 110, 110, 110, 90);
-                        SDL_RenderDrawRect(renderer_, &cell);
-                    }
-                    if (pi == partyCursor_) {
-                        SDL_SetRenderDrawColor(renderer_, T().cursor.r, T().cursor.g, T().cursor.b, 255);
-                        SDL_RenderDrawRect(renderer_, &cell);
-                    }
-                } else if (!tex) {
-                    SDL_SetRenderDrawColor(renderer_, T().textDim.r, T().textDim.g, T().textDim.b, 80);
-                    SDL_Rect r = {mx, BOX_HDR_Y + (BOX_HDR_H - 10) / 2, 24, 10};
-                    SDL_RenderFillRect(renderer_, &r);
-                }
-            }
-        }
-        drawTextCentered(">", panelX + PANEL_W - 20, BOX_HDR_Y + BOX_HDR_H / 2, T().arrow, font_);
-    } else {
-    drawTextCentered("<", panelX + 20, BOX_HDR_Y + BOX_HDR_H / 2, T().arrow, font_);
-    std::string hdrText = boxName + " (" + std::to_string(boxIdx + 1) + "/" + std::to_string(totalBoxes) + ")";
-    // Truncate if too wide for panel (leave room for arrows)
-    int maxHdrW = PANEL_W - 80;
+    // Grid contents presi subito: servono sia per il disegno vero e proprio
+    // sia per il badge di occupazione nell'header, un solo fetch per i due usi.
+    int cols = gridColsFor(panelId);
+    int rows = gridRowsFor(panelId);
+    const auto& displays = getSlotDisplays(panelId, box);
+    int occupied = 0;
+    for (const auto& sd : displays) if (!sd.empty) occupied++;
+    int totalSlots = cols * rows;
+
+    // --- Riga titolo: pillole L/R (stesso glifo degli hint, sostituiscono
+    // le vecchie frecce testuali "<"/">"), nome box centrato e troncato,
+    // badge occupazione a destra prima della pillola R. ---
+    int titleY = BOX_HDR_Y + HDR_TITLE_H / 2;
+    drawButtonGlyph("L", panelX + 20, titleY);
+    drawButtonGlyph("R", panelX + PANEL_W - 20, titleY);
+
+    std::string occText = std::to_string(occupied) + "/" + std::to_string(totalSlots);
+    auto& occEntry = getTextEntry(occText, fontSmall_, T().textDim);
+    int occX = panelX + PANEL_W - 38 - occEntry.w;
+    drawText(occText, occX, titleY - occEntry.h / 2, T().textDim, fontSmall_);
+
+    std::string hdrText = boxName;
+    int maxHdrW = std::max(20, (occX - 6) - (panelX + 38));
     int tw = getTextEntry(hdrText, font_, hdrColor).w;
-    if (tw > maxHdrW) {
-        while (hdrText.size() > 5 && tw > maxHdrW) {
-            hdrText = hdrText.substr(0, hdrText.size() - 5) + "(..)";
-            tw = getTextEntry(hdrText, font_, hdrColor).w;
+    while ((int)hdrText.size() > 5 && tw > maxHdrW) {
+        hdrText = hdrText.substr(0, hdrText.size() - 5) + "(..)";
+        tw = getTextEntry(hdrText, font_, hdrColor).w;
+    }
+    drawTextCentered(hdrText, panelX + 38 + maxHdrW / 2, titleY, hdrColor, font_);
+
+    // --- Riga allenatore + party, UNA sola riga (non piu' due impilate):
+    // pillola OT (pre-renderizzata come i tasti hint) a sinistra, party
+    // subito a destra. Solo lato gioco. partyRowLayout() decide dove finisce
+    // la pillola e comincia il party — stessa chiamata che drawHeldOverlay()
+    // usa per seguire il mini in mano, mai un secondo calcolo indipendente. ---
+    int rowY = BOX_HDR_Y + HDR_TITLE_H + 3 + PARTY_ROW_H / 2;
+    if (panelId == Panel::Game && save) {
+        std::string otText;
+        int partyStartX = partyRowLayout(panelX, save, &otText);
+        if (!otText.empty()) {
+            auto& otEntry = getTextEntry(otText, fontSmall_, T().textDim);
+            int pillW = otEntry.w + 12;
+            int pillH = std::min(PARTY_ROW_H, otEntry.h + 6);
+            drawRoundRect(panelX + 8, rowY - pillH / 2, pillW, pillH, pillH / 2,
+                         shadeColor(T().panelBg, -10));
+            drawTextCentered(otText, panelX + 8 + pillW / 2, rowY, T().textDim, fontSmall_);
+        }
+        if (save->hasParty()) {
+            int highlightIdx = (isActive && partyCursor_ >= 0) ? partyCursor_ : -1;
+            drawPartyRow(partyStartX, rowY - PARTY_ICON / 2, save, highlightIdx);
         }
     }
-    drawTextCentered(hdrText, panelX + PANEL_W / 2, BOX_HDR_Y + BOX_HDR_H / 2, hdrColor, font_);
-    drawTextCentered(">", panelX + PANEL_W - 20, BOX_HDR_Y + BOX_HDR_H / 2, T().arrow, font_);
-    } // else (classic header)
 
     // Grid: dynamic columns x dynamic rows (5x4 for 20-slot GB/GBC boxes),
     // sized from THIS panel's own source.
-    int cols = gridColsFor(panelId);
-    int rows = gridRowsFor(panelId);
     int gridStartX = panelX + (PANEL_W - (cols * (CELL_W + CELL_PAD) - CELL_PAD)) / 2;
     int gridStartY = GRID_Y;
-
-    const auto& displays = getSlotDisplays(panelId, box);
+    int gridW = cols * (CELL_W + CELL_PAD) - CELL_PAD;
+    int gridH = rows * (CELL_H + CELL_PAD) - CELL_PAD;
+    // Persistito per box lato banca (Bank::wallpaperFor); lato save nativo
+    // nessun formato di gioco viene toccato, solo un ciclo deterministico
+    // per indice di box (sempre lo stesso a ogni apertura, ma mai salvato).
+    int wallpaper = bank ? bank->wallpaperFor(box) : (box % Bank::WALLPAPER_COUNT);
+    GameType boxGameType = bank ? bank->gameType() : (save ? save->gameType() : selectedGame_);
+    drawBoxBackground(gridStartX - 6, gridStartY - 6, gridW + 12, gridH + 12, wallpaper, boxGameType);
 
     for (int row = 0; row < rows; row++) {
         for (int col = 0; col < cols; col++) {
@@ -998,6 +1288,17 @@ void UI::drawPanel(int panelX, const std::string& boxName, int boxIdx,
             drawSlot(cellX, cellY, sd, isCursor, selOrder, hlState, partySlot);
         }
     }
+
+    // --- Striscia puntini in fondo al pannello, sotto la griglia, stile
+    // paginazione iOS: posizione fra tutte le box, sempre visibile. Margine
+    // pieno sia dal contorno dello sfondo unico sopra che dalla status bar
+    // sotto (DOTS_MARGIN) — prima erano attaccati a entrambi. Il +6 e' lo
+    // stesso margine con cui drawBoxBackground() e' stato allargato oltre
+    // l'ultima riga di celle: i puntini partono dal SUO bordo, non da
+    // quello (piu' in alto) delle celle stesse. ---
+    int gridBottom = gridStartY + gridH + 6;
+    int dotsY = gridBottom + DOTS_MARGIN + BOX_DOTS_H / 2;
+    drawBoxDots(panelX, dotsY, boxIdx, totalBoxes, isActive);
 }
 
 void UI::drawFrame() {
@@ -1054,7 +1355,10 @@ void UI::drawFrame() {
     // Status bar (testo da statusMessage(), unico punto di verita')
     drawStatusBar(statusMessage());
 
-    // Profile | Game name | Core (bottom right, gold)
+    // Profile | Game name | Core (bottom right, gold) — solo Switch: su
+    // R36S lo schermo e' troppo piccolo e gli stessi indicatori (link,
+    // debug) sono gia' nella barra di stato in alto, richiesta diretta.
+#ifndef OH_LINUX
     {
         std::string label;
         if (allBanksMode_)
@@ -1073,6 +1377,7 @@ void UI::drawFrame() {
         if (entry.tex)
             drawText(label, SCREEN_W - entry.w - 15, SCREEN_H - 26, T().goldLabel, fontSmall_);
     }
+#endif
 
     // Held Pokemon overlay (draw on top of panels, under popups)
     if (holding_)
@@ -3147,20 +3452,15 @@ void UI::drawHeldOverlay() {
     int cellX, cellY;
     bool isPartyHeld = holding_ && partyCursor_ >= 0;
     if (isPartyHeld) {
-        // Stesso calcolo di drawPanel (troncatura inclusa): prima i mini
-        // erano sfasati a destra su R36S. Se il mini e' nascosto (pannello
-        // stretto), ricadi sulla cella griglia del cursore (sempre visibile).
-        std::string boxName = (cursor_.panel==Panel::Game) ? save_.getBoxName(gameBox_) : bank_.getBoxName(bankBox_);
-        int totalBoxes = (cursor_.panel==Panel::Game) ? (isDualBankMode()? bankLeft_.boxCount(): save_.boxCount()) : bank_.boxCount();
-        int boxIdx = (cursor_.panel==Panel::Game) ? gameBox_ : bankBox_;
-        int mx = partyMiniX(panelX, boxName, boxIdx, totalBoxes, save_.dsOtName(), T().text, partyCursor_);
-        if (mx < 0) {
-            isPartyHeld = false;
-        } else {
-            int hdrY = BOX_HDR_Y + (BOX_HDR_H - 24)/2;
-            cellX = mx;
-            cellY = hdrY;
-        }
+        // Stessa chiamata di drawPanel (partyRowLayout + partySlotX), mai un
+        // secondo calcolo indipendente del punto in cui finisce la pillola
+        // OT — era esattamente il bug storico del vecchio partyMiniX.
+        // Il party e' sempre lato gioco: la sorgente e' sempre save_.
+        int startX = partyRowLayout(panelX, &save_, nullptr);
+        int mx = partySlotX(startX, partyCursor_);
+        int rowY = BOX_HDR_Y + HDR_TITLE_H + 3 + PARTY_ROW_H / 2;
+        cellX = mx;
+        cellY = rowY - PARTY_ICON / 2;
     }
     if (!isPartyHeld) {
         int cols = gridCols();
@@ -3170,13 +3470,13 @@ void UI::drawHeldOverlay() {
         cellY = gridStartY + cursor_.row * (CELL_H + CELL_PAD);
     }
 
-    // Offset to create "dragging" effect — proportional to cell size (party mini 24 vs box 96)
+    // Offset to create "dragging" effect — proportional to cell size (party mini vs box)
     int drag = isPartyHeld ? 3 : 8;
     int baseX = cellX + drag;
     int baseY = cellY + drag + (isPartyHeld ? -2 : 0);
 
-    // Scale: party mini is 24, box is SPRITE_SIZE 68 — held from party stays small
-    int baseSize = isPartyHeld ? 36 : SPRITE_SIZE;
+    // Scale: party mini is PARTY_ICON, box is SPRITE_SIZE — held from party stays small
+    int baseSize = isPartyHeld ? PARTY_ICON + 10 : SPRITE_SIZE;
     int texW, texH;
     SDL_QueryTexture(sprite, nullptr, nullptr, &texW, &texH);
     int dstW = baseSize, dstH = baseSize;
@@ -3189,8 +3489,8 @@ void UI::drawHeldOverlay() {
 
     int sprX, sprY;
     if (isPartyHeld) {
-        sprX = baseX + (24 - dstW) / 2;
-        sprY = baseY + (24 - dstH) / 2;
+        sprX = baseX + (PARTY_ICON - dstW) / 2;
+        sprY = baseY + (PARTY_ICON - dstH) / 2;
     } else {
         sprX = baseX + (CELL_W - dstW) / 2;
         sprY = baseY + 4 + (baseSize - dstH) / 2;

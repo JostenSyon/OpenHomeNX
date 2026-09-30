@@ -74,6 +74,8 @@ bool syncFirstAsked();
 void setSyncFirstAsked(bool v);
 int boxartStyle(); // Sviluppatore -> Stile boxart: 0=Locale, 1=2D, 2=3D
 void setBoxartStyle(int v);
+int boxStyle(); // Aspetto -> Stile box: 0=Classico, 1=Retro (tile), 2=Galleria (colore copertina)
+void setBoxStyle(int v);
 bool showRomsWithoutSave(); // Sviluppatore -> Mostra ROM senza save
 void setShowRomsWithoutSave(bool v);
 bool searchOtherLocalBanks(); // Sviluppatore -> Cerca altre banche locali (default OFF)

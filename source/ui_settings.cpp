@@ -53,6 +53,12 @@ static std::string boxartStyleLabel(int v) {
     return i18n::get(StrKey::ScraperBoxartStyleLocale);
 }
 
+static std::string boxStyleLabel(int v) {
+    if (v == 1) return i18n::get(StrKey::BoxStyleRetro);
+    if (v == 2) return i18n::get(StrKey::BoxStyleGallery);
+    return i18n::get(StrKey::BoxStyleClassic);
+}
+
 static std::string readDefaultUser(const std::string& basePath);
 int UI::defaultUserIndex() const {
     std::string want = readDefaultUser(basePath_);
@@ -65,6 +71,7 @@ int UI::defaultUserIndex() const {
 
 static std::vector<DevRow> devRowList(bool debugOn, bool sendOn);
 static std::vector<int> syncRowList(bool manual, bool paired);
+static std::vector<int> appearanceRowList(bool gallery);
 void UI::openSettings() {
     // Se si apre Impostazioni da dentro il Box Remoto (es. dal gear, non
     // dalla B sulla griglia) senza chiuderlo prima, importedGames_/
@@ -81,7 +88,7 @@ void UI::openSettings() {
     setFocusLeft_ = true;
     // Tendine: niente animazione fantasma alla prima apertura -- le molle
     // partono solo se qualcosa cambia mentre le impostazioni sono aperte.
-    appearanceAnim_.reset((gameSelectorLayout_ == GameSelectorLayout::Gallery) ? 1.0f : 0.0f);
+    apG_.reset(appearanceRowList(gameSelectorLayout_ == GameSelectorLayout::Gallery));
     emuAnim_.reset(mgbaPath_.empty() ? 1.0f : 0.0f);
     modUrlAnim_.reset(sendAvailable() ? 0.0f : 1.0f);
     devG_.reset(devRowList(DebugLog::enabled(), sendAvailable()));
@@ -282,6 +289,11 @@ static DevRow devRowAt(const std::vector<DevRow>& v, int row) {
     return v[(size_t)row];
 }
 
+std::vector<int> UI::apShownList() const {
+    if (!apG_.drawn.empty()) return apG_.drawn;
+    return appearanceRowList(gameSelectorLayout_ == GameSelectorLayout::Gallery); // pre-apertura
+}
+
 std::vector<DevRow> UI::devShownList() const {
     if (!devG_.drawn.empty()) return devG_.drawn;
     return devRowList(DebugLog::enabled(), sendAvailable()); // pre-apertura
@@ -324,10 +336,7 @@ static int settingsTabMove(int cat, int d) {
 int UI::settingsRowCount(int cat) const {
     switch (cat) {
         case 0: return 1; // Utente predefinito
-        case 1: // Tema, Lingua, Layout, [Zoom, Menu radiale,] Stile boxart, Animazione scambio, Dock, Reset dock
-            // Zoom e Menu radiale sono voci morte in Galleria (la vedi non li usa):
-            // con il layout Galleria la lista si accorcia di 2 righe.
-            return (gameSelectorLayout_ == GameSelectorLayout::Gallery) ? 7 : 9;
+        case 1: return (int)apShownList().size(); // vedi appearanceRowList: unica fonte di verita'
         case 2: return sysConfirmRow() + 1; // Core + Launcher [+ Emulatore] + Conferma uscita
         case 3:
             // Cartelle, Scansiona, Max, Pulisci backup, Rinomina, Aggiorna e
@@ -381,13 +390,27 @@ static int syncRowAt(const std::vector<int>& v, int row) {
     return v[(size_t)row];
 }
 
-// Riga cat 1 visualizzata -> riga logica. Solo in Galleria le voci Zoom (3) e
-// Menu radiale (4) sono nascoste: le righe visualizzate dopo "Layout" (2)
-// puntano alle righe logiche 5/6/7. In Classico l'identita'.
-// Da usare in LABEL/VALUE/ACTIVATE: MAI indicizzare row grezza nel cat 1.
-static int appearanceRow(int row, bool gallery) {
-    if (gallery && row >= 3) return row + 2;
-    return row;
+// Righe categoria 1 (Aspetto) in ordine di visualizzazione — stessa
+// disciplina di devRowList/syncRowList: UNICA fonte di verita' per
+// count/label/value/activate/disegno, mai piu' un ciclo di disegno separato
+// con indici propri (era la causa di un bug reale: una riga nuova aggiunta
+// alle tre funzioni canoniche ma mai al vecchio ciclo hardcoded in
+// drawSettingsPopup, 2026-09-30). Zoom (3) e Menu radiale (4) sono voci
+// morte in layout Galleria — via appearanceRowList, non piu' un
+// row+2 aritmetico.
+static std::vector<int> appearanceRowList(bool gallery) {
+    std::vector<int> v = {0, 1, 2}; // Tema, Lingua, Layout
+    if (!gallery) { v.push_back(3); v.push_back(4); } // Zoom, Menu radiale
+    v.push_back(5); v.push_back(6); v.push_back(7); // Stile boxart, Animazione scambio, Dock
+    v.push_back(8); // Stile box
+    v.push_back(9); // Reset dock
+    return v;
+}
+static int appearanceRowAt(const std::vector<int>& v, int row) {
+    if (v.empty()) return 9; // difensivo: Reset dock
+    if (row < 0) return v.front();
+    if (row >= (int)v.size()) return v.back();
+    return v[(size_t)row];
 }
 
 // Frame tendina UNICO (era duplicato tra Aspetto e loop generico): stessa
@@ -397,7 +420,7 @@ static std::string readDefaultUser(const std::string& basePath);
 std::string UI::settingsRowLabel(int cat, int row) const {
     if (cat == 0) return i18n::get(StrKey::SetDefaultUser);
     if (cat == 1) {
-        int r = appearanceRow(row, gameSelectorLayout_ == GameSelectorLayout::Gallery);
+        int r = appearanceRowAt(apShownList(), row);
         if (r == 0) return i18n::get(StrKey::SetTheme);
         if (r == 1) return i18n::get(StrKey::SetLanguage);
         if (r == 2) return i18n::get(StrKey::SetGalleryLayout);
@@ -406,6 +429,7 @@ std::string UI::settingsRowLabel(int cat, int row) const {
         if (r == 5) return i18n::get(StrKey::ScraperBoxartStyle);
         if (r == 6) return i18n::get(StrKey::SetTradeAnim);
         if (r == 7) return i18n::get(StrKey::SetDockVisible);
+        if (r == 8) return i18n::get(StrKey::SetBoxStyle);
         return i18n::get(StrKey::SetDockReset);
     }
     if (cat == 2) {
@@ -484,7 +508,7 @@ std::string UI::settingsRowValue(int cat, int row) {
         return want;
     }
     if (cat == 1) {
-        int r = appearanceRow(row, gameSelectorLayout_ == GameSelectorLayout::Gallery);
+        int r = appearanceRowAt(apShownList(), row);
         if (r == 0) return getThemeName(themeIndex_);
         if (r == 1) return langDisplayName(i18n::currentLang());
         if (r == 2)
@@ -498,6 +522,7 @@ std::string UI::settingsRowValue(int cat, int row) {
             if (!dockLoaded_) dockStateLoad();
             return dockState_.visible ? i18n::get(StrKey::SetOn) : i18n::get(StrKey::SetOff);
         }
+        if (r == 8) return boxStyleLabel(Settings::boxStyle());
         return ""; // Reset dock: riga azione, niente valore
     }
     if (cat == 2) {
@@ -655,6 +680,69 @@ static bool writeBackupMb(const std::string& basePath, long mb) {    std::string
     return true;
 }
 
+// La prima query multicast a freddo si perde spesso (join/ARP): se vuota se ne
+// fa una seconda, come l'autoboot.
+static int mdnsQueryOhnxRetry(MdnsOhnxResult* out, int maxOut, int timeoutMs, bool* cancel) {
+    int n = mdnsQueryOhnx(out, maxOut, timeoutMs, cancel);
+    if (n <= 0 && !(cancel && *cancel)) n = mdnsQueryOhnx(out, maxOut, timeoutMs, cancel);
+    return n;
+}
+
+// URL update.cfg via mDNS invece di digitarla a mano (feedback diretto: su
+// R36S non c'e' tastiera virtuale, beginTextInput(EditUpdateUrl) era un
+// no-op silenzioso — l'unico modo era editare update.cfg a mano). Cerca
+// _ohnx-sync._tcp come il pairing sync, ma filtra role=="update" (pubblicato
+// da tools/serve_upload.py / release.sh serve, mai dall'hub vero). Stesso
+// schema TXT, stessa funzione C mdnsQueryOhnx — nessun nuovo servizio mDNS.
+void UI::editUpdateUrlSmart() {
+    MdnsOhnxResult found[MDNS_MAX_RESULTS];
+    int nFound = -1;
+    bool cancel = false;
+    BackgroundJob job;
+    auto worker = [&](BackgroundJob& j) {
+        (void)j;
+        nFound = mdnsQueryOhnxRetry(found, MDNS_MAX_RESULTS, 2000, &cancel);
+    };
+    if (!job.start(worker)) {
+        nFound = mdnsQueryOhnxRetry(found, MDNS_MAX_RESULTS, 2000, nullptr);
+    } else {
+        pumpJobCancel(job, cancel, i18n::get(StrKey::SetEditUrlHdr));
+    }
+    DebugLog::line("settings: editUpdateUrlSmart mdns nFound=%d cancel=%d", nFound, (int)cancel);
+    if (cancel) return;
+
+    std::vector<MdnsOhnxResult> servers;
+    if (nFound > 0) {
+        for (int i = 0; i < nFound; i++)
+            if (std::string(found[i].role).find("update") != std::string::npos)
+                servers.push_back(found[i]);
+    }
+    DebugLog::line("settings: editUpdateUrlSmart server role=update trovati=%d", (int)servers.size());
+
+    if (!servers.empty()) {
+        int pick = 0;
+        if (servers.size() > 1) {
+            pick = pickSyncHub(servers);
+            if (pick < 0) return; // annullato
+        }
+        std::string url = "http://" + std::string(servers[(size_t)pick].ip) +
+                          ":" + std::to_string(servers[(size_t)pick].port);
+        if (writeUpdateCfgUrl(basePath_, url)) {
+            DebugLog::line("settings: update url da mDNS -> %s", url.c_str());
+            showMessageAndWait(i18n::get(StrKey::SetEditUrlHdr), url);
+        }
+        return;
+    }
+
+    // Nessun server mDNS trovato: su Switch ripiega su swkbd (comunque
+    // disponibile), su R36S avvisa esplicitamente invece del no-op muto di
+    // prima -- beginTextInput(EditUpdateUrl) resta il fallback identico.
+#ifdef OH_LINUX
+    showMessageAndWait(i18n::get(StrKey::SetEditUrlHdr), i18n::get(StrKey::UpdateNoMdns));
+#endif
+    beginTextInput(TextInputPurpose::EditUpdateUrl);
+}
+
 // Impostazioni -> Sviluppatore -> Ricerca dispositivi (stage 1): prova
 // login + lista della cartella radice sul Filebrowser web di ArkOS/JELOS/
 // ROCKNIX (vedi remote_sync.h). Flusso a blocchi (come lo swkbd stesso):
@@ -666,7 +754,7 @@ static bool writeBackupMb(const std::string& basePath, long mb) {    std::string
 // Sincronizzazione save -> Dispositivo: associa l'hub mDNS (pairing su
 // instance name, stabile oltre il DHCP). Solo role=hub (o legacy senza
 // role): i role=device sono peer, non server. Un hub -> auto-pair; piu' di
-// uno -> primo + messaggio (scelta manuale in futuro se servira').
+// uno -> chooser (pickSyncHub).
 void UI::remoteSyncPairRow() {
     MdnsOhnxResult found[MDNS_MAX_RESULTS];
     int nFound = -1;
@@ -674,11 +762,11 @@ void UI::remoteSyncPairRow() {
     BackgroundJob job;
     auto pairWorker = [&](BackgroundJob& j) {
         (void)j;
-        nFound = mdnsQueryOhnx(found, MDNS_MAX_RESULTS, 2500, &pairCancel);
+        nFound = mdnsQueryOhnxRetry(found, MDNS_MAX_RESULTS, 2500, &pairCancel);
     };
     if (!job.start(pairWorker)) {
         DebugLog::line("remote sync: pair, job.start fallita, query sincrona");
-        nFound = mdnsQueryOhnx(found, MDNS_MAX_RESULTS, 2500, nullptr);
+        nFound = mdnsQueryOhnxRetry(found, MDNS_MAX_RESULTS, 2500, nullptr);
     } else {
         pumpJobCancel(job, pairCancel, i18n::get(StrKey::SyncDevice));
     }
@@ -688,7 +776,7 @@ void UI::remoteSyncPairRow() {
     if (nFound > 0) {
         for (int i = 0; i < nFound && nHubs < MDNS_MAX_RESULTS; i++) {
             std::string role = found[i].role;
-            if (role.empty() || role == "hub") hubs[nHubs++] = found[i];
+            if (role.empty() || role.find("hub") != std::string::npos) hubs[nHubs++] = found[i];
         }
     }
     if (nHubs <= 0) {
@@ -696,16 +784,23 @@ void UI::remoteSyncPairRow() {
         showMessageAndWait(i18n::get(StrKey::SyncDevice), i18n::get(StrKey::SyncNoHub));
         return;
     }
-    Settings::setSyncServerInstance(hubs[0].instance);
-    DebugLog::line("remote sync: associato '%s' (%s:%d)", hubs[0].instance, hubs[0].ip, hubs[0].port);
+    int pick = 0;
+    if (nHubs > 1) {
+        std::vector<MdnsOhnxResult> hv(hubs, hubs + nHubs);
+        pick = pickSyncHub(hv);
+        if (pick < 0) return;
+    }
+    const MdnsOhnxResult& hub = hubs[pick];
+    Settings::setSyncServerInstance(hub.instance);
+    DebugLog::line("remote sync: associato '%s' (%s:%d)", hub.instance, hub.ip, hub.port);
     // Cerca = associa E connette (come Connetti, ma da discovery invece che
     // da IP digitato): login immediato + ruolo + mount, cosi' l'icona appare
     // subito senza aspettare il worker di presenza.
     std::string token, err;
-    std::string hh = rsHostPort(hubs[0].ip, hubs[0].port);
+    std::string hh = rsHostPort(hub.ip, hub.port);
     if (remoteSyncLogin(hh, Settings::syncLoginUser(), Settings::syncLoginPass(),
                         token, err)) {
-        std::string role = hubs[0].role;
+        std::string role = hub.role;
         if (role.empty()) role = "hub";
         remoteSyncNoteRole(hh, role);
         remoteDeviceAvailable_ = true;
@@ -716,14 +811,7 @@ void UI::remoteSyncPairRow() {
     } else {
         DebugLog::line("remote sync: pair, login fallito su %s: %s", hh.c_str(), err.c_str());
     }
-    if (nHubs == 1) {
-        showMessageAndWait(i18n::get(StrKey::SyncDevice), hubs[0].instance);
-    } else {
-        char buf[192];
-        std::snprintf(buf, sizeof(buf), i18n::get(StrKey::SyncMultiHub).c_str(),
-                      nHubs, hubs[0].instance);
-        showMessageAndWait(i18n::get(StrKey::SyncDevice), buf);
-    }
+    showMessageAndWait(i18n::get(StrKey::SyncDevice), hub.instance);
 }
 
 bool UI::anyPopupOpen() const {
@@ -746,10 +834,10 @@ void UI::remoteSyncFirstConfig() {
     BackgroundJob job;
     auto fcWorker = [&](BackgroundJob& j) {
         (void)j;
-        nFound = mdnsQueryOhnx(found, MDNS_MAX_RESULTS, 2500, &fcCancel);
+        nFound = mdnsQueryOhnxRetry(found, MDNS_MAX_RESULTS, 2500, &fcCancel);
     };
     if (!job.start(fcWorker)) {
-        nFound = mdnsQueryOhnx(found, MDNS_MAX_RESULTS, 2500, nullptr);
+        nFound = mdnsQueryOhnxRetry(found, MDNS_MAX_RESULTS, 2500, nullptr);
     } else {
         pumpJobCancel(job, fcCancel, i18n::get(StrKey::FirstCfgTitle));
     }
@@ -758,7 +846,7 @@ void UI::remoteSyncFirstConfig() {
     if (nFound > 0) {
         for (int i = 0; i < nFound && (int)hubs.size() < MDNS_MAX_RESULTS; i++) {
             std::string role = found[i].role;
-            if (role.empty() || role == "hub") hubs.push_back(found[i]);
+            if (role.empty() || role.find("hub") != std::string::npos) hubs.push_back(found[i]);
         }
     }
     if (hubs.empty()) {
@@ -990,7 +1078,7 @@ void UI::settingsRowActivate(int cat, int row, int dir, bool& running) {
         std::string next = opts[(i + dir + (int)opts.size()) % (int)opts.size()];
         Settings::setDefaultUser(next); // "" = chiedi
     } else if (cat == 1) {
-        int r = appearanceRow(row, gameSelectorLayout_ == GameSelectorLayout::Gallery);
+        int r = appearanceRowAt(apShownList(), row);
         if (r == 0) {
             themeIndex_ = (themeIndex_ + dir + THEME_COUNT) % THEME_COUNT;
             theme_ = &getTheme(themeIndex_);
@@ -1059,6 +1147,11 @@ void UI::settingsRowActivate(int cat, int row, int dir, bool& running) {
             dockState_.visible = !dockState_.visible;
             if (!dockState_.visible) dockClearFocus();
             dockStateSave();
+        } else if (r == 8) {
+            // Stile box: Classico/Retro/Galleria, come Stile boxart sopra.
+            int v = (Settings::boxStyle() + dir + 3) % 3;
+            Settings::setBoxStyle(v);
+            DebugLog::line("settings: box_style=%d", v);
         } else {
             // Reset ordine dock: torna al factory e salva.
             if (!dockLoaded_) dockStateLoad();
@@ -1164,7 +1257,7 @@ void UI::settingsRowActivate(int cat, int row, int dir, bool& running) {
             std::string cfg, off;
             findUpdateCfgFiles(basePath_, cfg, off);
             if (cfg.empty() && off.empty()) {
-                beginTextInput(TextInputPurpose::EditUpdateUrl);
+                editUpdateUrlSmart();
             } else if (!cfg.empty()) {
                 // Se l'attivo non ha url ma l'off sì, cfg è un'esca di un
                 // write passato: ripiega channel/backup nell'off e rimuovila
@@ -1210,7 +1303,7 @@ void UI::settingsRowActivate(int cat, int row, int dir, bool& running) {
                 DebugLog::line("settings: channel=%s", next.c_str());
         } else {
             if (!sendAvailable()) return; // ghost Modifica: nessuna azione
-            beginTextInput(TextInputPurpose::EditUpdateUrl);
+            editUpdateUrlSmart();
         }
     } else if (cat == 6) {
         // Sincronizzazione save: dispatch per tag come sopra.
@@ -1427,103 +1520,23 @@ void UI::drawSettingsPopup() {
     SDL_RenderDrawLine(renderer_, divX, listY, divX, popY + POP_H - 50);
 #endif
     int rx = divX + 24;
-    if (setCat_ == 1) {
-        // Aspetto: le voci "Zoom giochi" (3) e "Menu radiale" (4) sono voci
-        // morte in layout Galleria (vedi settingsRowCount/appearanceRow).
-        // Anziche' farle sparire di colpo, qui si anima con la stessa molla
-        // usata per il riordino dock (dockSpringStep, K/D uguali) un fattore
-        // di collasso 0..1: le due righe sfumano scivolando a destra, le
-        // righe sotto risalgono a riempire lo spazio con un filo di
-        // overshoot (budino) prima di fermarsi. Il layout logico/nav resta
-        // quello istantaneo di sempre (appearanceRow) -- qui e' solo il
-        // disegno a interpolare.
-        float target = (gameSelectorLayout_ == GameSelectorLayout::Gallery) ? 1.0f : 0.0f;
-        if (appearanceAnim_.step(target)) markDirty();
-        float collapse = appearanceAnim_.v;
-        int selectedLogical = appearanceRow(setRow_, gameSelectorLayout_ == GameSelectorLayout::Gallery);
-        for (int r = 0; r < 9; r++) {
-            bool hideable = (r == 3 || r == 4);
-            float localCollapse = hideable ? appearanceAnim_.v : 0.0f;
-            Uint8 alphaMul = hideable ? collapseAlphaMul(localCollapse) : 255;
-            if (hideable && alphaMul == 0) continue; // completamente nascosta: niente da disegnare
-            float rowShift = collapseRowShift(collapse, 2, ROW_H); // le righe sotto risalgono seguendo la molla (con overshoot)
-            // Soglia r>=5: le nascoste sono 3,4, quindi Stile (5) e tutte le
-            // sotto risalgono (era rimasta a 6 dallo spostamento, Stile fisso
-            // con le altre che gli scorrevano sotto in sovrapposizione).
-            int rowY = listY + (int)(r * ROW_H - (r >= 5 ? rowShift : 0.0f) + 0.5f);
-            std::string label, value;
-            switch (r) {
-                case 0: label = i18n::get(StrKey::SetTheme); value = getThemeName(themeIndex_); break;
-                case 1: label = i18n::get(StrKey::SetLanguage); value = langDisplayName(i18n::currentLang()); break;
-                case 2:
-                    label = i18n::get(StrKey::SetGalleryLayout);
-                    value = (gameSelectorLayout_ == GameSelectorLayout::Gallery)
-                          ? i18n::get(StrKey::LayoutGallery) : i18n::get(StrKey::LayoutClassic);
-                    break;
-                case 3: label = i18n::get(StrKey::SetZoom); value = std::to_string(zoomGrow_) + "px"; break;
-                case 4:
-                    label = i18n::get(StrKey::SetRadialMenu);
-                    value = Settings::radialMenu() ? i18n::get(StrKey::SetOn) : i18n::get(StrKey::SetOff);
-                    break;
-                case 5:
-                    label = i18n::get(StrKey::ScraperBoxartStyle);
-                    value = boxartStyleLabel(Settings::boxartStyle());
-                    break;
-                case 6:
-                    label = i18n::get(StrKey::SetTradeAnim);
-                    value = Settings::tradeAnim() ? i18n::get(StrKey::SetOn) : i18n::get(StrKey::SetOff);
-                    break;
-                case 7:
-                    label = i18n::get(StrKey::SetDockVisible);
-                    if (!dockLoaded_) dockStateLoad();
-                    value = dockState_.visible ? i18n::get(StrKey::SetOn) : i18n::get(StrKey::SetOff);
-                    break;
-                default: label = i18n::get(StrKey::SetDockReset); value = ""; break;
-            }
-            int rowX = rx + (hideable ? collapseXShift(localCollapse) : 0); // scivolano a destra mentre sfumano
-            if (r == selectedLogical && !setFocusLeft_) {
-                popupRow(rx - 8, rowY, POP_W - (rx - popX) - 28, ROW_H);
-            }
-            // Faded via modulate (una texture sola): al primo giro non si
-            // cuoce nessuna variante alpha e non scatta.
-            drawTextFaded(label, rowX, rowY + 8, T().text, alphaMul, font_);
-            if (!value.empty()) {
-                const auto& e = getTextEntry(value, font_, T().selected);
-                drawTextFaded(value, popX + POP_W - 36 - e.w, rowY + 8, T().selected, alphaMul, font_);
-            }
-            if (r == 3) {
-                // Slider zoom 0..16px con pallino, accanto al valore (stessa riga).
-                // Larghezza riservata fissa su "16px" così la barra non balla quando passa da 1 a 2 cifre.
-                static int maxVw = -1;
-                if (maxVw < 0) maxVw = getTextEntry("16px", font_, T().selected).w;
-                int bw = 100, bh = 8;
-                int bx = popX + POP_W - 36 - maxVw - 14 - bw;
-                int by = rowY + (ROW_H - 4) / 2 - bh / 2;
-                SDL_Color barCol = T().textDim; barCol.a = (Uint8)((int)barCol.a * alphaMul / 255);
-                drawRect(bx, by, bw, bh, barCol);
-                int dxp = bx + (int)(bw * zoomGrow_ / 16.0);
-                if (dxp < bx) dxp = bx;
-                if (dxp > bx + bw) dxp = bx + bw;
-                auto dot = [&](int cx, int cy, int rr, SDL_Color c) {
-                    SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
-                    for (int ddy = -rr; ddy <= rr; ddy++) {
-                        int ddx = static_cast<int>(std::sqrt((double)(rr * rr - ddy * ddy)));
-                        SDL_RenderDrawLine(renderer_, cx - ddx, cy + ddy, cx + ddx, cy + ddy);
-                    }
-                };
-                SDL_Color dotCol = T().selected;
-                dotCol.a = (Uint8)((int)dotCol.a * alphaMul / 255);
-                dot(dxp, by + bh / 2, 7, dotCol);
-            }
-        }
-    } else {
-        // Tendine ghost (stessa molla di Aspetto, copiata): Emulatore e
-        // Modifica sfumano scivolando a destra invece di sparire di colpo.
-        // Step qui (una volta per frame), non per-riga: la ghost potrebbe
-        // essere fuori finestra e non verrebbe mai avanzata.
+    {
+        // Tendine ghost (GhostList generica per cat 1/5/6, ad hoc solo per
+        // cat 2/4 che hanno una sola riga che appare/scompare mai in lista
+        // dinamica vera). Step qui (una volta per frame), non per-riga: la
+        // ghost potrebbe essere fuori finestra e non verrebbe mai avanzata.
+        // Aspetto (cat 1) usava un ciclo di disegno tutto suo con indici
+        // propri: portato alla stessa disciplina di Sviluppatore/Sync dopo
+        // un bug reale (una riga nuova aggiunta alle tre funzioni canoniche
+        // ma mai a quel ciclo separato, 2026-09-30) — un solo posto da
+        // tenere in sync, non piu' quattro.
         if (setCat_ == 2 && emuAnim_.step(mgbaPath_.empty() ? 1.0f : 0.0f)) markDirty();
         if (setCat_ == 4 && modUrlAnim_.step(sendAvailable() ? 0.0f : 1.0f)) markDirty();
 
+        if (setCat_ == 1) {
+            std::vector<int> cur = appearanceRowList(gameSelectorLayout_ == GameSelectorLayout::Gallery);
+            if (apG_.update(cur, &setRow_)) markDirty();
+        }
         if (setCat_ == 5) {
             // Tendina righe dev (GhostList generica): il toggle debug /
             // sorgente cambia la lista; le righe tolte/aggiunte sono ghost
@@ -1593,6 +1606,16 @@ void UI::drawSettingsPopup() {
                 }
                 ghostsAbove = syncG_.ghostsAbove(syncG_.drawn, r);
             }
+            // Cat 1: ghost da GhostList generica (come cat 5/6) — Zoom/Menu
+            // radiale spariscono in layout Galleria.
+            if (setCat_ == 1 && !apG_.ghosts.empty()) {
+                int atag = appearanceRowAt(apG_.drawn, r);
+                if (apG_.isGhost(atag)) {
+                    ghost = true;
+                    gcol = apG_.anim.v;
+                }
+                ghostsAbove = apG_.ghostsAbove(apG_.drawn, r);
+            }
             Uint8 gMul = ghost ? collapseAlphaMul(gcol) : 255;
             if (ghost && gMul == 0) continue; // completamente nascosta: niente da disegnare
             int growX = ghost ? rx + collapseXShift(gcol) : rx; // scivola a destra mentre sfuma
@@ -1607,6 +1630,8 @@ void UI::drawSettingsPopup() {
                 belowShift = collapseRowShift(devG_.anim.v, ghostsAbove, ROW_H);
             if (setCat_ == 6 && ghostsAbove > 0)
                 belowShift = collapseRowShift(syncG_.anim.v, ghostsAbove, ROW_H);
+            if (setCat_ == 1 && ghostsAbove > 0)
+                belowShift = collapseRowShift(apG_.anim.v, ghostsAbove, ROW_H);
             rowY -= (int)(belowShift + 0.5f);
             if (r == setRow_ && !setFocusLeft_) {
                 popupRow(rx - 8, rowY, POP_W - (rx - popX) - 28, ROW_H);
@@ -1627,10 +1652,34 @@ void UI::drawSettingsPopup() {
                 const auto& ee = getTextEntry(vt, font_, T().selected);
                 drawTextFaded(vt, popX + POP_W - 36 - ee.w, rowY + 8, T().selected, gMul, font_);
             }
+            if (setCat_ == 1 && appearanceRowAt(apShownList(), r) == 3) {
+                // Slider zoom 0..16px con pallino, accanto al valore (stessa riga).
+                // Larghezza riservata fissa su "16px" così la barra non balla quando passa da 1 a 2 cifre.
+                static int maxVw = -1;
+                if (maxVw < 0) maxVw = getTextEntry("16px", font_, T().selected).w;
+                int bw = 100, bh = 8;
+                int bx = popX + POP_W - 36 - maxVw - 14 - bw;
+                int by = rowY + (ROW_H - 4) / 2 - bh / 2;
+                SDL_Color barCol = T().textDim; barCol.a = (Uint8)((int)barCol.a * gMul / 255);
+                drawRect(bx, by, bw, bh, barCol);
+                int dxp = bx + (int)(bw * zoomGrow_ / 16.0);
+                if (dxp < bx) dxp = bx;
+                if (dxp > bx + bw) dxp = bx + bw;
+                auto dot = [&](int cx, int cy, int rr, SDL_Color c) {
+                    SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
+                    for (int ddy = -rr; ddy <= rr; ddy++) {
+                        int ddx = static_cast<int>(std::sqrt((double)(rr * rr - ddy * ddy)));
+                        SDL_RenderDrawLine(renderer_, cx - ddx, cy + ddy, cx + ddx, cy + ddy);
+                    }
+                };
+                SDL_Color dotCol = T().selected;
+                dotCol.a = (Uint8)((int)dotCol.a * gMul / 255);
+                dot(dxp, by + bh / 2, 7, dotCol);
+            }
         }
     }
     // Footer contestuale: se la riga focalizzata è uno slider, mostra hint con Stick ←/→
-    bool _isSlider = !setFocusLeft_ && ((setCat_ == 1 && appearanceRow(setRow_, gameSelectorLayout_ == GameSelectorLayout::Gallery) == 3) || (setCat_ == 3 && setRow_ == 2) ||
+    bool _isSlider = !setFocusLeft_ && ((setCat_ == 1 && appearanceRowAt(apShownList(), setRow_) == 3) || (setCat_ == 3 && setRow_ == 2) ||
         (setCat_ == 5 && devRowAt(devShownList(), setRow_) == DevRow::ProbeTimeout));
     const char* _footKey = _isSlider ? StrKey::SetFooterSlider : StrKey::SetFooter;
     std::string _foot = i18n::get(_footKey);
@@ -1643,7 +1692,7 @@ void UI::drawSettingsPopup() {
 
 void UI::handleSettingsInput(const SDL_Event& event, bool& running) {
     auto _isSliderRow = [&](int cat, int row) -> bool {
-        if ((cat == 1 && appearanceRow(row, gameSelectorLayout_ == GameSelectorLayout::Gallery) == 3) || (cat == 3 && row == 2))
+        if ((cat == 1 && appearanceRowAt(apShownList(), row) == 3) || (cat == 3 && row == 2))
             return true;
         // Slider probe: dispatch per tag (le righe dev si spostano con le ghost).
         if (cat == 5 && devRowAt(devShownList(), row) == DevRow::ProbeTimeout) return true;

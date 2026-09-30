@@ -215,7 +215,7 @@
     "box_view_left": "Boites de la banque gauche",
     "box_view_save": "Boites de la sauvegarde",
     "box_view_bank": "Boites de la banque",
-    "box_view_footer_rename": "A : Aller a la boite  Y : Renommer  B : Annuler  D-Pad : Naviguer",
+    "box_view_footer_rename": "A : Aller a la boite  Y : Renommer  B : Annuler  D-Pad : Naviguer  L/R : Fond",
     "box_view_footer": "A : Aller a la boite  B : Annuler  D-Pad : Naviguer",
     "status_main": "D-Pad : Deplacer  L/R : Boite  A : Prendre/Poser  Y : Selectionner  YY : Tout  B : Annuler  X : Detail",
     "status_search": "Recherche : {0} resultats  |  B : Effacer  + : Menu",
@@ -285,5 +285,9 @@
     "scraper_rename_done": "ROMs renommées : {0}/{1}.",
     "scraper_boxart_style_locale": "Locale",
     "scraper_boxart_style_2d": "2D",
-    "scraper_boxart_style_3d": "3D"
+    "scraper_boxart_style_3d": "3D",
+    "set_box_style": "Style de boite",
+    "box_style_classic": "Classique",
+    "box_style_retro": "Retro",
+    "box_style_gallery": "Galerie"
 }

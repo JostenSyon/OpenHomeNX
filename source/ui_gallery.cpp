@@ -76,7 +76,7 @@ constexpr int GAL_LIST_X = 20, GAL_LIST_Y = 80, GAL_LIST_W = 200;
 constexpr int GAL_ROW_H = 42, GAL_VISIBLE_ROWS = 7;
 constexpr int GAL_PREVIEW_X = GAL_LIST_X + GAL_LIST_W + 20;   // 240
 constexpr int GAL_PREVIEW_Y = 80;
-constexpr int GAL_PREVIEW_H = 300;
+constexpr int GAL_PREVIEW_H = 270; // era 300: troppo a ridosso del dock
 constexpr int GAL_BTN_W = 150, GAL_BTN_H = 36, GAL_BTN_MARGIN = 20;
 #else
 constexpr int GAL_LIST_X = 70, GAL_LIST_Y = 108, GAL_LIST_W = 360;
@@ -214,6 +214,13 @@ void UI::drawGameList_Gallery() {
         }
     };
 
+#ifdef OH_LINUX
+    // R36S: al massimo GAL_VISIBLE_ROWS righe, la riga extra dello scroll
+    // fluido resta tagliata (altrimenti a riposo se ne vedevano 8 e
+    // l'ottava toccava il dock).
+    SDL_Rect galClip = {0, GAL_LIST_Y, GAL_LIST_X * 2 + GAL_LIST_W, GAL_VISIBLE_ROWS * GAL_ROW_H};
+    SDL_RenderSetClipRect(renderer_, &galClip);
+#endif
     for (int i = scroll; i < rowEnd; i++) {
         int rowY = GAL_LIST_Y + (i - scroll) * GAL_ROW_H - pixOff;
         int rowH = GAL_ROW_H - 6;
@@ -242,8 +249,16 @@ void UI::drawGameList_Gallery() {
         drawText(bankStr, GAL_LIST_X + GAL_LIST_W - 16 - be.w, rowY + rowH / 2 - 9,
                  T().textDim, fontSmall_);
     }
+#ifdef OH_LINUX
+    SDL_RenderSetClipRect(renderer_, nullptr);
+#endif
     if (scroll > 0)
         drawTextCentered("...", GAL_LIST_X + GAL_LIST_W / 2, GAL_LIST_Y - 14, T().textDim, fontSmall_);
+#ifdef OH_LINUX
+    if (rowEnd < numGames)
+        drawTextCentered("...", GAL_LIST_X + GAL_LIST_W / 2,
+                         GAL_LIST_Y + GAL_VISIBLE_ROWS * GAL_ROW_H + 8, T().textDim, fontSmall_);
+#else
     if (rowEnd < numGames)
         // Fisso nello slot sotto la 9a riga (posizione di riposo, quella
         // che si vede a scroll fermo): NON deve seguire rowEnd/pixOff, che
@@ -253,6 +268,7 @@ void UI::drawGameList_Gallery() {
         // di un rigo intero (GAL_ROW_H) su richiesta.
         drawTextCentered("...", GAL_LIST_X + GAL_LIST_W / 2,
                          GAL_LIST_Y + (GAL_VISIBLE_ROWS + 1) * GAL_ROW_H + 6, T().textDim, fontSmall_);
+#endif
 
     // Animazione anteprima: l'indice mostrato (galSelShown_) insegue il
     // cursore (sel) con uno slide verticale, stesso schema esatto di

@@ -1,0 +1,6 @@
+.venv
+.DS_Store
+*.bat
+*.command
+*.sh
+mdns_test.c

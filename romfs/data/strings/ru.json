@@ -215,7 +215,7 @@
     "box_view_left": "Боксы левого банка",
     "box_view_save": "Боксы сохранения",
     "box_view_bank": "Боксы банка",
-    "box_view_footer_rename": "A: К боксу  Y: Переименовать  B: Отмена  D-Pad: Навигация",
+    "box_view_footer_rename": "A: К боксу  Y: Переименовать  B: Отмена  D-Pad: Навигация  L/R: Фон",
     "box_view_footer": "A: К боксу  B: Отмена  D-Pad: Навигация",
     "status_main": "D-Pad: Движение  L/R: Бокс  A: Взять/Положить  Y: Выбор  YY: Все  B: Отмена  X: Детали",
     "status_search": "Поиск: {0} совпадений  |  B: Очистить  +: Меню",
@@ -285,5 +285,9 @@
     "scraper_rename_done": "ROM переименовано: {0}/{1}.",
     "scraper_boxart_style_locale": "Локальная",
     "scraper_boxart_style_2d": "2D",
-    "scraper_boxart_style_3d": "3D"
+    "scraper_boxart_style_3d": "3D",
+    "set_box_style": "Стиль бокса",
+    "box_style_classic": "Классика",
+    "box_style_retro": "Ретро",
+    "box_style_gallery": "Галерея"
 }

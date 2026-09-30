@@ -174,6 +174,16 @@ void setBoxartStyle(int v) {
     if (v > 2) v = 2;
     setInt("boxart_style", v);
 }
+int boxStyle() {
+    int v = getInt("box_style", 0);
+    if (v < 0 || v > 2) v = 0;
+    return v;
+}
+void setBoxStyle(int v) {
+    if (v < 0) v = 0;
+    if (v > 2) v = 2;
+    setInt("box_style", v);
+}
 bool showRomsWithoutSave() { return getInt("show_roms_without_save", 0) != 0; }
 void setShowRomsWithoutSave(bool v) { setInt("show_roms_without_save", v ? 1 : 0); }
 bool searchOtherLocalBanks() { return getInt("search_other_local_banks", 0) != 0; }

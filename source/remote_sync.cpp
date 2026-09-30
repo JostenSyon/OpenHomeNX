@@ -1284,6 +1284,7 @@ RemoteSyncWorkerResult remoteSyncWorkerPoll(std::string& outHost, std::string& o
 namespace {
 Thread s_autoThread;
 std::atomic<bool> s_autoStarted{false};
+std::atomic<bool> s_autoRetried{false};
 std::atomic<bool> s_autoRunning{false};
 std::atomic<int> s_autoState{0}; // 0 idle, 1 in corso, 2 presenza ok, 3 niente/fallito
 char s_autoHost[64] = {0};
@@ -1603,6 +1604,43 @@ bool remoteSyncAutoBootFailPoll(int& outKind, std::string& outDetail) {
     outKind = s_autoFailKind.load(std::memory_order_acquire);
     outDetail = s_autoFailMsg;
     return true;
+}
+
+bool remoteSyncAutoBootRetryNoServer() {
+    // Solo dopo un kind=1 (istanza non trovata via mDNS): credenziali/rete
+    // non si risolvono ritentando alla cieca. Un solo retry per boot.
+    if (s_autoState.load(std::memory_order_acquire) == 1) return false;
+    if (s_autoFailKind.load(std::memory_order_acquire) != 1) return false;
+    bool expected = false;
+    if (!s_autoRetried.compare_exchange_strong(expected, true)) return false;
+    // Il thread del primo giro e' gia' uscito (stato 3): chiudilo prima di
+    // riusare lo stesso handle.
+    if (s_autoRunning.load(std::memory_order_acquire)) {
+        threadWaitForExit(&s_autoThread);
+        threadClose(&s_autoThread);
+        s_autoRunning.store(false, std::memory_order_release);
+    }
+    // Il thread e' fermo: rileggi l'istanza, l'utente puo' aver riassociato
+    // un altro hub (o rinominato) dopo il primo fallimento.
+    s_autoInstance = Settings::syncServerInstance();
+    s_autoUser = Settings::syncLoginUser();
+    s_autoPass = Settings::syncLoginPass();
+    s_autoFailKind.store(0, std::memory_order_release);
+    s_autoUp.store(0, std::memory_order_release);
+    s_autoDown.store(0, std::memory_order_release);
+    s_autoProblem.store(false, std::memory_order_release);
+    s_autoProblemMsg.clear();
+    s_autoState.store(1, std::memory_order_release);
+    Result rcCreate = threadCreate(&s_autoThread, remoteSyncAutoBootMain, nullptr, nullptr,
+                                   64 * 1024, 0x2C, -2);
+    Result rcStart = R_SUCCEEDED(rcCreate) ? threadStart(&s_autoThread) : rcCreate;
+    if (R_SUCCEEDED(rcCreate) && R_SUCCEEDED(rcStart)) {
+        s_autoRunning.store(true, std::memory_order_release);
+        return true;
+    }
+    s_autoFailKind.store(2, std::memory_order_release);
+    s_autoState.store(3, std::memory_order_release);
+    return false;
 }
 
 bool remoteSyncAutoBootBusy() {

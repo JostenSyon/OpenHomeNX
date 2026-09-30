@@ -16,6 +16,7 @@
 #include "rominfo.h"
 #include "pokedex.h"
 #include "string_utils.h"
+#include "mdns.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -35,6 +36,23 @@
 
 
 namespace {
+// Scoperta silenziosa (nessun overlay/spinner/cancel) del primo server
+// update trovato via mDNS (_ohnx-sync._tcp, role=="update" — pubblicato da
+// tools/serve_upload.py / release.sh serve, mai dall'hub sync). Usata solo
+// come RETRY quando l'URL custom salvata in update.cfg fallisce: il caso
+// comune e' un IP DHCP cambiato da quando l'URL fu scritta, non serve
+// chiedere ogni volta all'utente di reinserirla a mano (R36S non ha
+// tastiera virtuale). Bloccante ~2s, va bene dentro un flusso che gia'
+// mostra il suo "Contacting..." attorno. Vuota se non trovato.
+std::string firstUpdateServerUrl() {
+    MdnsOhnxResult found[MDNS_MAX_RESULTS];
+    int n = mdnsQueryOhnx(found, MDNS_MAX_RESULTS, 2000, nullptr);
+    for (int i = 0; i < n; i++)
+        if (std::string(found[i].role).find("update") != std::string::npos)
+            return "http://" + std::string(found[i].ip) + ":" + std::to_string(found[i].port);
+    return "";
+}
+
 // update.cfg accanto all'NRO (o in sdmc:/switch/OpenHomeNX/). Righe key=value:
 //   url=http://192.168.1.50:8000            (radice con latest.json + il .nro)
 //   token=<PAT>                             (solo repo privati, header Bearer)
@@ -488,10 +506,37 @@ bool UI::checkForUpdateR36S(const std::string& curVer) {
     RemoteUpdateInfo info;
     std::string err;
     NetCancelResult ifr = fetchInfoCancel(netUrl, cfg.token, info, err, "latest-r36s.json");
+    DebugLog::line("update: r36s fetch primo tentativo -> %s (err=%s)",
+                   ifr == NetCancelResult::Ok ? "ok" : (ifr == NetCancelResult::Cancelled ? "annullato" : "fallito"),
+                   err.c_str());
     if (ifr == NetCancelResult::Cancelled) return false;
+    if (ifr == NetCancelResult::Failed && !cfg.url.empty()) {
+        // URL custom irraggiungibile: il caso comune e' un IP DHCP cambiato
+        // da quando fu salvata (R36S non ha tastiera per corregerla a mano)
+        // — riprova UNA volta via mDNS prima di arrenderti (feedback diretto).
+        std::string mdnsUrl = firstUpdateServerUrl();
+        DebugLog::line("update: r36s retry mDNS -> %s",
+                       mdnsUrl.empty() ? "nessun server trovato" : mdnsUrl.c_str());
+        if (!mdnsUrl.empty() && mdnsUrl != netUrl) {
+            NetCancelResult ifr2 = fetchInfoCancel(mdnsUrl, cfg.token, info, err, "latest-r36s.json");
+            DebugLog::line("update: r36s fetch via mDNS -> %s (err=%s)",
+                           ifr2 == NetCancelResult::Ok ? "ok" : (ifr2 == NetCancelResult::Cancelled ? "annullato" : "fallito"),
+                           err.c_str());
+            if (ifr2 == NetCancelResult::Cancelled) return false;
+            if (ifr2 != NetCancelResult::Failed) {
+                netUrl = mdnsUrl;
+                writeUpdateCfgUrl(basePath_, mdnsUrl); // corretta una volta, resta buona
+                ifr = ifr2;
+            }
+        }
+    }
     if (ifr == NetCancelResult::Failed) {
+        DebugLog::line("update: r36s entrambi i tentativi falliti, apro editUpdateUrlSmart");
         showMessageAndWait(i18n::get(StrKey::UpdateTitle),
             i18n::fmt(StrKey::UpdateUnreachable, err, updateSourceLabel(netUrl)));
+        // Ne' url salvata ne' mDNS hanno funzionato: solo ora chiedi (come
+        // richiesto — mDNS prima, l'inserimento manuale come ultima spiaggia).
+        editUpdateUrlSmart();
         return false;
     }
     int cmp = compareVersionStrings(info.version, curVer);
@@ -699,10 +744,29 @@ bool UI::checkForUpdate(bool usbOnly) {
                 std::string err;
                 NetCancelResult ifr = fetchInfoCancel(netUrl, cfg.token, info, err);
                 if (ifr == NetCancelResult::Cancelled) return false;
+                if (ifr == NetCancelResult::Failed && !cfg.url.empty()) {
+                    // Stesso retry di checkForUpdateR36S: URL custom
+                    // irraggiungibile, il caso comune e' un IP DHCP cambiato.
+                    std::string mdnsUrl = firstUpdateServerUrl();
+                    if (!mdnsUrl.empty() && mdnsUrl != netUrl) {
+                        DebugLog::line("update: url custom fallita (%s), riprovo via mDNS -> %s",
+                                       err.c_str(), mdnsUrl.c_str());
+                        NetCancelResult ifr2 = fetchInfoCancel(mdnsUrl, cfg.token, info, err);
+                        if (ifr2 == NetCancelResult::Cancelled) return false;
+                        if (ifr2 != NetCancelResult::Failed) {
+                            netUrl = mdnsUrl;
+                            writeUpdateCfgUrl(basePath_, mdnsUrl);
+                            ifr = ifr2;
+                        }
+                    }
+                }
                 if (ifr == NetCancelResult::Failed) {
                     DebugLog::line("update: fetch info fallito: %s", err.c_str());
                     showMessageAndWait(i18n::get(StrKey::UpdateTitle),
                         i18n::fmt(StrKey::UpdateUnreachable, err, updateSourceLabel(netUrl)));
+                    // Ne' url salvata ne' mDNS hanno funzionato: solo ora
+                    // chiedi (swkbd, sempre disponibile su Switch).
+                    editUpdateUrlSmart();
                 } else {
                     int cmp = compareVersionStrings(info.version, curVer);
                     DebugLog::line("update: remoto v%s cmp=%d", info.version.c_str(), cmp);

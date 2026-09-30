@@ -1,0 +1,15 @@
+# Uso: docker compose up -d   (poi sul dispositivo: Impostazioni > Sincronizzazione > cerca hub)
+# Serve Linux: network_mode host e' necessario perche' il multicast mDNS non passa dal bridge.
+services:
+  ohnx-hub:
+    image: ghcr.io/jostensyon/ohnx-hub:latest
+    network_mode: host
+    uts: host # nome istanza = hostname del server (es. OHNX-Hub-rpi5), stabile
+    restart: unless-stopped
+    volumes:
+      - ./ohnx-data:/data
+    # Opzionali:
+    # environment:
+    #   OHNX_PASSWORD: cambiami
+    #   OHNX_HUB_IP: 192.168.1.50
+    #   OHNX_HUB_NAME: rpi5   # nome mostrato nell'app (default: hostname)

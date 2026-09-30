@@ -215,9 +215,9 @@
     "box_view_left": "左侧银行盒子",
     "box_view_save": "存档盒子",
     "box_view_bank": "银行盒子",
-    "box_view_footer_rename": "A：前往盒子  Y：重命名  B：取消  十字键：导航",
-    "box_view_footer": "A：前往盒子  B：取消  十字键：导航",
-    "status_main": "十字键：移动  L/R：盒子  A：拿取/放下  Y：选择  YY：全选  B：取消  X：详情",
+    "box_view_footer_rename": "A：前往盒子  Y：重命名  B：取消  D-Pad：导航  L/R：壁纸",
+    "box_view_footer": "A：前往盒子  B：取消  D-Pad：导航",
+    "status_main": "D-Pad：移动  L/R：盒子  A：拿取/放下  Y：选择  YY：全选  B：取消  X：详情",
     "status_search": "搜索：{0}个匹配  |  B：清除  +：菜单",
     "status_holding_multi": "持有{0}只宝可梦{1}  |  A：放下  B：归还  -：删除",
     "status_holding_single": "持有：{0} Lv.{1}  |  A：放下  B：归还  -：删除",
@@ -285,5 +285,9 @@
     "scraper_rename_done": "ROM已重命名: {0}/{1}。",
     "scraper_boxart_style_locale": "本地",
     "scraper_boxart_style_2d": "2D",
-    "scraper_boxart_style_3d": "3D"
+    "scraper_boxart_style_3d": "3D",
+    "set_box_style": "盒子风格",
+    "box_style_classic": "经典",
+    "box_style_retro": "复古",
+    "box_style_gallery": "画廊"
 }

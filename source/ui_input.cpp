@@ -86,6 +86,28 @@ void UI::handleBoxViewInput(const SDL_Event& event) {
                 }
                 break;
             }
+            // L/R = cambia wallpaper della box evidenziata (persistito solo
+            // lato banca, come rename — vedi Bank::wallpaperFor/setWallpaperFor).
+            case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
+            {
+                Bank* b = canRenameBox();
+                if (b) {
+                    int cur = b->wallpaperFor(boxViewCursor_);
+                    b->setWallpaperFor(boxViewCursor_, cur - 1);
+                    markDirty();
+                }
+                break;
+            }
+            case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
+            {
+                Bank* b = canRenameBox();
+                if (b) {
+                    int cur = b->wallpaperFor(boxViewCursor_);
+                    b->setWallpaperFor(boxViewCursor_, cur + 1);
+                    markDirty();
+                }
+                break;
+            }
             case SDL_CONTROLLER_BUTTON_DPAD_UP:    moveBoxViewCursor(0, -1); break;
             case SDL_CONTROLLER_BUTTON_DPAD_DOWN:   moveBoxViewCursor(0, +1); break;
             case SDL_CONTROLLER_BUTTON_DPAD_LEFT:   moveBoxViewCursor(-1, 0); break;

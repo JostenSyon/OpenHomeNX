@@ -3,6 +3,7 @@
 #include "game_type.h"
 #include <string>
 #include <vector>
+#include <fstream>
 
 // Bank - persistent storage for extracted Pokemon.
 // Stores decrypted Pokemon data in a simple binary file format.
@@ -52,6 +53,19 @@ public:
     std::string getBoxName(int box) const;
     void setBoxName(int box, const std::string& name);
 
+    // Wallpaper persistito per box (debloat 2026-09-29, "come nei giochi
+    // veri"), stile GBA a pattern proceduarli: appeso in coda al file come
+    // sezione opzionale WPAP (stesso trucco di OHBKP sopra) — pkHouse e le
+    // versioni precedenti di OpenHomeNX si fermano dopo i nomi box e non la
+    // vedono mai, quindi il formato letto/scritto per "altre banche locali"
+    // resta byte-per-byte identico. Se una box non ha ancora un valore
+    // esplicito (banca mai salvata da qui, o creata da pkHouse), il
+    // fallback e' deterministico (box % WALLPAPER_COUNT) cosi' c'e' comunque
+    // varieta' visiva senza inventare uno stato non salvato.
+    static constexpr int WALLPAPER_COUNT = 16;
+    int wallpaperFor(int box) const;
+    void setWallpaperFor(int box, int idx);
+
     int boxCount() const { return boxCount_; }
     int slotsPerBox() const { return slotsPerBox_; }
     int totalSlots() const { return boxCount_ * slotsPerBox_; }
@@ -70,15 +84,17 @@ private:
     //   [M bytes]  boxCount_ * 16  box names (null-padded)
     //   [optional] "OHBKP\0\0\0" + u32 count + count * { u32 slotIdx, u32 len,
     //              <len bytes ohBackup_ blob = [tag u16 LE][record]] }
-    //   The OHBKP section is only written when at least one slot carries an
-    //   OHPKM OriginalBackup; older readers stop after the box names and ignore
-    //   it, so the version field is left unchanged.
+    //   [optional] "WPAP\0\0\0\0" + u32 boxCount + boxCount * u8 wallpaperIdx
+    //   Entrambe le sezioni sono opzionali; i vecchi lettori (incluso
+    //   pkHouse) si fermano dopo i nomi box e non le vedono mai, quindi il
+    //   version field resta invariato.
     static constexpr int HEADER_SIZE   = 16;
     static constexpr int SLOT_SIZE     = PokeCrypto::SIZE_9PARTY;
     static constexpr int BOX_NAME_SIZE = 16;
 
     static constexpr char MAGIC[8] = {'P','K','H','O','U','S','E','\0'};
     static constexpr char OHBKP_MAGIC[8] = {'O','H','B','K','P','\0','\0','\0'};
+    static constexpr char WPAP_MAGIC[8]  = {'W','P','A','P','\0','\0','\0','\0'};
     static constexpr uint32_t OHBKP_MAX_BLOB = 512; // tag(2) + largest record
     static constexpr uint32_t VERSION_32BOX  = 1;
     static constexpr uint32_t VERSION_40BOX  = 2;
@@ -99,6 +115,10 @@ private:
     std::vector<Pokemon> slots_;
     std::vector<std::vector<uint8_t>> ohpkmSlots_; // used only when crossGen_
     std::vector<std::string> boxNames_;
+    // Un byte per box, letto dalla sezione opzionale WPAP; puo' essere piu'
+    // corto di boxCount_ (banca mai salvata da qui, o creata da pkHouse) —
+    // wallpaperFor() ricade sul default deterministico per gli indici assenti.
+    std::vector<uint8_t> wallpaperIdx_;
 
     uint32_t fileVersion() const {
         if (crossGen_) return VERSION_CROSSGEN;
@@ -113,4 +133,10 @@ private:
     int slotIndex(int box, int slot) const {
         return box * slotsPerBox_ + slot;
     }
+
+    // Sezione opzionale WPAP, condivisa dal ramo cross-gen e da quello
+    // normale sia di load() che di save() — un solo punto che sa come
+    // leggerla/scriverla, mai due copie che potrebbero disallinearsi.
+    void readOptionalWallpaper(std::ifstream& file);
+    void writeWallpaper(std::ofstream& file);
 };

@@ -110,6 +110,42 @@ if __name__ == "__main__":
                         pass
                     print(f"[watch] {name} aggiornato -> v{ver} ({sha}) (gia servito, niente restart)")
     threading.Thread(target=watch, daemon=True).start()
+    # Publish mDNS _ohnx-sync._tcp con role="update" (stesso servizio/schema
+    # TXT di ohnx-hub/hub.py, solo il role cambia): permette di scegliere
+    # questo server come update.cfg custom via scoperta invece che digitando
+    # l'IP a mano — su R36S non c'e' tastiera virtuale, era l'unico modo
+    # (vedi UI::editUpdateUrlSmart). Opzionale: se zeroconf manca l'HTTP
+    # resta su comunque, mai bloccante.
+    try:
+        from zeroconf import ServiceInfo, Zeroconf
+        import socket as _socket
+
+        def _lan_ip():
+            try:
+                s = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
+                s.connect(("192.168.4.1", 80))
+                ip = s.getsockname()[0]
+                s.close()
+                return ip
+            except OSError:
+                return None
+
+        lip = _lan_ip()
+        hostname = _socket.gethostname().split(".")[0]
+        svc = ServiceInfo(
+            "_ohnx-sync._tcp.local.",
+            "OHNX-Update-%s._ohnx-sync._tcp.local." % hostname,
+            addresses=[_socket.inet_aton(lip)] if lip else None,
+            port=port,
+            properties={"v": "1", "api": "/", "role": "update", "dev": hostname},
+            server=_socket.gethostname() + ".local.",
+        )
+        Zeroconf().register_service(svc)
+        print(f"[mdns] _ohnx-sync._tcp pubblicato (role=update, porta {port})")
+    except ImportError:
+        print("[mdns] zeroconf assente, nessun publish (pip install zeroconf per abilitarlo)")
+    except Exception as e:
+        print(f"[mdns] publish fallito (non bloccante): {e}")
     try:
         ThreadingHTTPServer(addr, Handler).serve_forever()
     except KeyboardInterrupt:

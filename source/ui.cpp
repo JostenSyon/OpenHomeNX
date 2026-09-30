@@ -1113,7 +1113,7 @@ void UI::showWorking(const std::string& msg) {
 
 void UI::updateRemoteRole(const std::string& host) {
     std::string role = remoteSyncRole(host);
-    remoteIsServer_ = (role == "hub") ||
+    remoteIsServer_ = (role.find("hub") != std::string::npos) ||
         (role.empty() && !Settings::syncServerInstance().empty());
     syncLastErr_.clear(); // connesso: l'errore vecchio non vale piu'
     DebugLog::line("remote sync: ruolo %s -> %s", host.c_str(),
@@ -1431,10 +1431,15 @@ void UI::run(const std::string& basePath, const std::string& savePath) {
                         rescanImportedGames();
                         galInvalidateAll();
                     }
+                    syncDockState_ = aproblem ? 0 : 1;
                     if (aproblem) {
                         syncProblem_ = true;
                         syncLastErr_ = aproblemMsg;
                         DebugLog::line("remote sync: warn icon ON (%s)", aproblemMsg.c_str());
+                    } else if (syncProblem_) {
+                        syncProblem_ = false; // giro pulito (es. retry dopo kind=1): via il warn
+                        syncLastErr_.clear();
+                        DebugLog::line("remote sync: warn icon OFF (autoboot pulito)");
                     }
                     markDirty();
                     DebugLog::line("remote sync: server visto in background su %s (up=%d down=%d)",
@@ -1451,6 +1456,17 @@ void UI::run(const std::string& basePath, const std::string& savePath) {
                     markDirty();
                     DebugLog::line("remote sync: autoboot fallito kind=%d (%s)",
                                    akind, adetail.c_str());
+                    if (akind == 1) autoBootNoServerPending_ = true;
+                }
+                // Hub non visto da mDNS al boot ma il device risulta vivo (worker
+                // di presenza): il multicast era solo in ritardo, ritenta una volta.
+                if (autoBootNoServerPending_ && remoteDeviceAvailable_ &&
+                    !remoteDeviceHost_.empty()) {
+                    autoBootNoServerPending_ = false;
+                    bool started = remoteSyncAutoBootRetryNoServer();
+                    DebugLog::line("remote sync: autoboot, retry dopo kind=1 %s",
+                                   started ? "avviato" : "non avviato");
+                    if (started) markDirty();
                 }
             }
             // Il device trovato potrebbe essere sparito nel frattempo
@@ -1465,6 +1481,7 @@ void UI::run(const std::string& basePath, const std::string& savePath) {
                     remoteDeviceAvailable_ = false;
                     remoteIsServer_ = false;
                     syncProblem_ = false; // disconnesso: nessuna icona
+                    syncDockState_ = 0;
                     markDirty();
                 }
             }

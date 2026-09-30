@@ -372,31 +372,61 @@ def main():
         import socket
 
         def _lan_ip():
-            try:
-                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                s.connect(("192.168.4.1", 80))  # nessun traffico, solo scelta interfaccia
-                ip = s.getsockname()[0]
-                s.close()
-                return ip
-            except OSError:
-                return None
+            # OHNX_HUB_IP forza l'IP (VPN, piu' schede di rete). Altrimenti si
+            # lascia scegliere al kernel l'interfaccia della route di default:
+            # connect() UDP non manda traffico.
+            forced = os.environ.get("OHNX_HUB_IP", "").strip()
+            if forced:
+                return forced
+            for target in ("8.8.8.8", "192.168.4.1", "10.255.255.255"):
+                try:
+                    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                    s.connect((target, 80))
+                    ip = s.getsockname()[0]
+                    s.close()
+                    if ip and not ip.startswith("127."):
+                        return ip
+                except OSError:
+                    pass
+            return None
 
         lip = _lan_ip()
+        host0 = (os.environ.get("OHNX_HUB_NAME", "").strip() or
+                 socket.gethostname().split(".")[0])
+        if len(host0) == 12 and all(c in "0123456789abcdef" for c in host0):
+            print("ohnx hub: ATTENZIONE hostname '%s' sembra l'id di un container:"
+                  " cambia a ogni ricreazione e rompe l'associazione. Usa"
+                  " 'uts: host' nel compose o OHNX_HUB_NAME." % host0, flush=True)
+        # role e' una lista separata da virgole, non un valore singolo: con
+        # --dist questo stesso hub serve GIA' i file di update alla radice
+        # (vedi commento su "File di dist alla radice" sopra), quindi vale
+        # la pena farlo scoprire anche per quello — un solo servizio mDNS,
+        # zero server/processi/venv aggiuntivi da avviare. Il client (C++,
+        # vedi UI::editUpdateUrlSmart / firstUpdateServerUrl) confronta con
+        # substring, non uguaglianza, apposta per reggere piu' ruoli qui.
+        role = "hub,update" if a.dist else "hub"
         svc = ServiceInfo(
             "_ohnx-sync._tcp.local.",
-            "OHNX-Hub-%s._ohnx-sync._tcp.local." % socket.gethostname().split(".")[0],
+            "OHNX-Hub-%s._ohnx-sync._tcp.local." % host0,
             addresses=[socket.inet_aton(lip)] if lip else None,
             port=a.port,
             properties={"v": "1", "api": "/ohnx",
                         "fb": "1" if a.compat_port else "0",
-                        "role": "hub", "uuid": hubUuid,
-                        "dev": socket.gethostname().split(".")[0]},
+                        "role": role, "uuid": hubUuid,
+                        "dev": host0},
             server=socket.gethostname() + ".local.",
         )
         zc = Zeroconf()
         zc.register_service(svc)
-        print("ohnx hub: mDNS _ohnx-sync._tcp pubblicato (v=1 api=/ohnx fb=%s)"
-              % ("1" if a.compat_port else "0"), flush=True)
+        print("ohnx hub: mDNS _ohnx-sync._tcp pubblicato (v=1 api=/ohnx fb=%s role=%s)"
+              % ("1" if a.compat_port else "0", role), flush=True)
+        print("=" * 60, flush=True)
+        print("ohnx hub PRONTO: %s:%d  (istanza OHNX-Hub-%s)" % (lip or "?", a.port, host0),
+              flush=True)
+        print("Sul dispositivo: Impostazioni > Sincronizzazione > cerca hub.", flush=True)
+        print("Non compare? mDNS/multicast bloccato: usa network_mode host su Linux.",
+              flush=True)
+        print("=" * 60, flush=True)
     except ImportError:
         print("ohnx hub: zeroconf assente, nessun publish mDNS", flush=True)
     except Exception as e:
