@@ -53,6 +53,8 @@
     "select_game_dual": "게임 선택 (듀얼 뱅크)",
     "dual_bank_hint": "타이틀 오버라이드 모드로 세이브와 뱅크 간 전송이 가능합니다",
     "select_game": "게임 선택",
+    "sel_empty_title": "게임이 없습니다",
+    "sel_empty_body": "ROM + 세이브를 {0}에 복사\n+ = 메뉴    B = 종료",
     "view_all_banks": "모든 뱅크 보기",
     "status_game_back_page": "A: 선택  B: 뒤로  L/R: 페이지  Y: 테마  -: 정보  +: 종료",
     "status_game_back": "A: 선택  B: 뒤로  Y: 테마  -: 정보  +: 종료",

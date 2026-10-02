@@ -52,6 +52,8 @@
     "select_game_dual": "Seleziona gioco (Doppia banca)",
     "dual_bank_hint": "Usa la modalita override del titolo per trasferire tra salvataggio e banca",
     "select_game": "Seleziona gioco",
+    "sel_empty_title": "Nessun gioco trovato",
+    "sel_empty_body": "Copia ROM + save in {0}\n+ = menu    B = esci",
     "view_all_banks": "Visualizza tutte le banche",
     "status_game_back_page": "A: Seleziona  B: Indietro  L/R: Pagina  Y: Tema  -: Info  +: Esci",
     "status_game_back": "A: Seleziona  B: Indietro  Y: Tema  -: Info  +: Esci",

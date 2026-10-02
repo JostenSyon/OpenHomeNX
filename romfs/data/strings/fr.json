@@ -53,6 +53,8 @@
     "select_game_dual": "Choisir un jeu (Double banque)",
     "dual_bank_hint": "Utilisez le mode titre pour transferer entre sauvegarde et banque",
     "select_game": "Choisir un jeu",
+    "sel_empty_title": "Aucun jeu trouvé",
+    "sel_empty_body": "Copiez ROMs + sauvegardes dans {0}\n+ = menu    B = quitter",
     "view_all_banks": "Voir toutes les banques",
     "status_game_back_page": "A : Choisir  B : Retour  L/R : Page  Y : Theme  - : A propos  + : Quitter",
     "status_game_back": "A : Choisir  B : Retour  Y : Theme  - : A propos  + : Quitter",

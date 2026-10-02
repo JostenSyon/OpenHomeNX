@@ -53,6 +53,8 @@
     "select_game_dual": "Spiel waehlen (Dual-Bank)",
     "dual_bank_hint": "Verwende den Titelueberschreibungsmodus fuer Transfers zwischen Speicher und Bank",
     "select_game": "Spiel waehlen",
+    "sel_empty_title": "Keine Spiele gefunden",
+    "sel_empty_body": "ROMs + Saves nach {0} kopieren\n+ = Menü    B = Beenden",
     "view_all_banks": "Alle Banken anzeigen",
     "status_game_back_page": "A: Waehlen  B: Zurueck  L/R: Seite  Y: Design  -: Info  +: Beenden",
     "status_game_back": "A: Waehlen  B: Zurueck  Y: Design  -: Info  +: Beenden",

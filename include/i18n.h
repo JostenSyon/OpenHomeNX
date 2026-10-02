@@ -129,6 +129,8 @@ namespace StrKey {
     constexpr const char* NoBanksAnyGame       = "no_banks_any_game";
     constexpr const char* NoBoxesTitle         = "no_boxes_title";
     constexpr const char* NoBoxesBody          = "no_boxes_body";
+    constexpr const char* SelEmptyTitle        = "sel_empty_title";
+    constexpr const char* SelEmptyBody         = "sel_empty_body";
 
     // ui_input.cpp
     constexpr const char* ExportComplete       = "export_complete";

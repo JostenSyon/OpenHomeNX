@@ -52,6 +52,8 @@
     "select_game_dual": "Select Game (Dual Bank)",
     "dual_bank_hint": "Use title override mode to transfer between save and bank",
     "select_game": "Select Game",
+    "sel_empty_title": "No games found",
+    "sel_empty_body": "Copy ROMs + saves to {0}\n+ = menu    B = quit",
     "view_all_banks": "View All Banks",
     "status_game_back_page": "A: Select  B: Back  L/R: Page  Y: Theme  -: About  +: Quit",
     "status_game_back": "A: Select  B: Back  Y: Theme  -: About  +: Quit",

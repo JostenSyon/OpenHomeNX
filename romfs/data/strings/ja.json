@@ -53,6 +53,8 @@
     "select_game_dual": "ゲームを選択（デュアルバンク）",
     "dual_bank_hint": "タイトルオーバーライドモードでセーブとバンク間の転送が可能です",
     "select_game": "ゲームを選択",
+    "sel_empty_title": "ゲームが見つかりません",
+    "sel_empty_body": "ROM + セーブを{0}にコピー\n+ = メニュー    B = 終了",
     "view_all_banks": "すべてのバンクを表示",
     "status_game_back_page": "A：選択  B：戻る  L/R：ページ  Y：テーマ  -：情報  +：終了",
     "status_game_back": "A：選択  B：戻る  Y：テーマ  -：情報  +：終了",

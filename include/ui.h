@@ -1435,6 +1435,11 @@ private:
     // Game selector
     void drawGameSelectorFrame();
     void handleGameSelectorInput(bool& running);
+    // Menu rapido + (consuma evento solo se aperto) e input dello stato
+    // vuoto a zero giochi (B esce, + menu/impostazioni, - about: mai
+    // intrappolare l'utente senza via d'uscita).
+    bool handleGameSelMenuEvent(const SDL_Event& event, bool& running);
+    void handleEmptySelectorInput(bool& running);
     // Icona/box-art di availableGames_[i] dentro il rettangolo
     // (iconX, iconY, size, size): loghi, colori flat per GameType,
     // posizionamento custom RSE, badge sorgente import. Condivisa fra la

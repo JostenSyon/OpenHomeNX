@@ -1557,6 +1557,27 @@ void UI::drawGameSelectorFrame() {
         drawTextCentered(i18n::get(StrKey::SelectGame), SCREEN_W / 2, 40, T().text, font_);
     }
 
+    // Stato vuoto: schermo altrimenti nero e, prima di questo fix, senza
+    // alcuna via d'uscita (vedi handleEmptySelectorInput). Istruzioni
+    // centrate nell'area griglia, con wrap per i 640px R36S.
+    if (availableGames_.empty()) {
+        drawTextCentered(i18n::get(StrKey::SelEmptyTitle), SCREEN_W / 2,
+                         SCREEN_H / 2 - 40, T().text, font_);
+        int lineY = SCREEN_H / 2;
+        std::string remaining = i18n::fmt(StrKey::SelEmptyBody, romsDir());
+        const int maxW = SCREEN_W - 80;
+        while (!remaining.empty()) {
+            size_t nl = remaining.find('\n');
+            std::string line = (nl != std::string::npos) ? remaining.substr(0, nl) : remaining;
+            for (auto& wl : wrapText(line, fontSmall_, maxW)) {
+                drawTextCentered(wl, SCREEN_W / 2, lineY, T().textDim, fontSmall_);
+                lineY += 24;
+            }
+            if (nl == std::string::npos) break;
+            remaining = remaining.substr(nl + 1);
+        }
+    }
+
     // Avatar utente in alto a sinistra: A torna al selettore profili.
     if (selectedProfile_ >= 0 && selectedProfile_ < account_.profileCount()) {
         constexpr int AV = 56;
@@ -2068,9 +2089,194 @@ int UI::pageLastCursor(int page) const {
     return end > 0 ? end - 1 : 0;
 }
 
+
+// Input del menu rapido + (estratto dal loop di handleGameSelectorInput
+// per riuso dallo stato vuoto a zero giochi): consuma l'evento solo a
+// menu aperto, mai toccare availableGames_ senza guardie (qui ok, le
+// azioni gioco sono protette all'attivazione).
+bool UI::handleGameSelMenuEvent(const SDL_Event& event, bool& running) {
+    if (!showGameSelMenu_) return false;
+        if (event.type == SDL_CONTROLLERBUTTONDOWN) {
+            markDirty();
+            switch (event.cbutton.button) {
+                case SDL_CONTROLLER_BUTTON_DPAD_UP:
+                case SDL_CONTROLLER_BUTTON_DPAD_LEFT: {
+                    int ms = (int)gameSelMenuShown().size();
+                    if (ms > 0) gameSelMenuCursor_ = (gameSelMenuCursor_ + ms - 1) % ms;
+                    break;
+                }
+                case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+                case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: {
+                    int ms = (int)gameSelMenuShown().size();
+                    if (ms > 0) gameSelMenuCursor_ = (gameSelMenuCursor_ + 1) % ms;
+                    break;
+                }
+                case SDL_CONTROLLER_BUTTON_B: { // Switch A = conferma
+                    std::vector<GameSelMenuAction> actions = gameSelMenuShown();
+                    if (gameSelMenuCursor_ < 0 || gameSelMenuCursor_ >= (int)actions.size())
+                        break;
+                    GameSelMenuAction act = actions[gameSelMenuCursor_];
+                    if (!qmG_.expanding && qmG_.isGhost(act))
+                        break; // ghost in chiusura: nessuna azione
+                    switch (act) {
+                        case GameSelMenuAction::SwitchCore:
+                            g_cryptoEngine = (g_cryptoEngine == CryptoEngine::PK) ? CryptoEngine::OH : CryptoEngine::PK;
+                            saveCryptoEngine(basePath_, g_cryptoEngine);
+                            showGameSelMenu_ = false;
+                            break;
+
+                        case GameSelMenuAction::DebugLog: {
+                            // Toggle on/off, resta nel menu per feedback visivo.
+                            DebugLog::setEnabled(!DebugLog::enabled());
+                            // Il menu può essersi appena rimpicciolito (Send log
+                            // sparisce con debug off) — riaggancia il cursore.
+                            int ms = (int)gameSelMenuActions().size();
+                            if (gameSelMenuCursor_ >= ms) gameSelMenuCursor_ = ms - 1;
+                            break;
+                        }
+                        case GameSelMenuAction::ClearLog: {
+                            // Tiene solo le ultime righe: libera spazio SD e
+                            // sblocca l'invio quando il log accumulato e'
+                            // troppo grande per l'upload (richiesto esplicitamente).
+                            constexpr int KEEP_LINES = 200;
+                            if (DebugLog::clearLog(KEEP_LINES))
+                                showMessageAndWait(i18n::get(StrKey::ClearLogTitle),
+                                    i18n::fmt(StrKey::ClearLogDone, std::to_string(KEEP_LINES)));
+                            else
+                                showMessageAndWait(i18n::get(StrKey::ClearLogTitle),
+                                    i18n::get(StrKey::ClearLogFailed));
+                            break;
+                        }
+                        case GameSelMenuAction::SendLog:
+                            sendLogNow();
+                            break;
+                        case GameSelMenuAction::SendSave:
+                            if (gsDockIs(DockState::Item::Banks) || gsChevronActive() ||
+                                gameSelCursor_ < 0 || gameSelCursor_ >= (int)availableGames_.size())
+                                showMessageAndWait(i18n::get(StrKey::SendSaveTitle), i18n::get(StrKey::SendSaveNoGame));
+                            else
+                                sendSaveFor(availableGames_[gameSelCursor_],
+                                            importedOccurrence(gameSelCursor_));
+                            break;
+                        case GameSelMenuAction::CrashReport:
+                            showGameSelMenu_ = false;
+                            openCrashList();
+                            break;
+                        case GameSelMenuAction::ImportSettings:
+                            showGameSelMenu_ = false;
+                            showImportSettings_ = true;
+                            importSettingsCursor_ = 0;
+                            break;
+                        case GameSelMenuAction::CheckUpdate:
+                            // Check for a newer NRO and (if found) install + relaunch
+                            showGameSelMenu_ = false;
+                            if (checkForUpdate()) {
+                                running = false;
+                                return true;
+                            }
+                            break;
+                        case GameSelMenuAction::OpenSettings:
+                            showGameSelMenu_ = false;
+                            openSettings();
+                            break;
+                        case GameSelMenuAction::RemoteBox:
+                            showGameSelMenu_ = false;
+                            openRemoteBox();
+                            break;
+                        case GameSelMenuAction::ToggleDock: {
+                            if (!dockLoaded_) dockStateLoad();
+                            dockState_.visible = !dockState_.visible;
+                            if (!dockState_.visible) dockClearFocus();
+                            dockStateSave();
+                            showGameSelMenu_ = false;
+                            markDirty();
+                            break;
+                        }
+                        case GameSelMenuAction::ReorderDock:
+                            showGameSelMenu_ = false;
+                            if (!dockLoaded_) dockStateLoad();
+                            if (!dockState_.visible) {
+                                dockState_.visible = true;
+                                dockStateSave();
+                            }
+                            dockStateEnterReorderMode(0);
+                            markDirty();
+                            break;
+                        case GameSelMenuAction::Exit:
+                            DebugLog::line("nav: menu Exit -> QUIT");
+                            showGameSelMenu_ = false;
+                            running = false;
+                            return true;
+                    }
+                    break;
+                }
+                case SDL_CONTROLLER_BUTTON_A: // Switch B = chiudi menu
+                case SDL_CONTROLLER_BUTTON_X:
+                case SDL_CONTROLLER_BUTTON_BACK: // - = cancel
+                    showGameSelMenu_ = false;
+                    break;
+            }
+        } else if (event.type == SDL_CONTROLLERAXISMOTION) {
+            if (event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX ||
+                event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY) {
+                int16_t lx = SDL_GameControllerGetAxis(pad_, SDL_CONTROLLER_AXIS_LEFTX);
+                int16_t ly = SDL_GameControllerGetAxis(pad_, SDL_CONTROLLER_AXIS_LEFTY);
+                updateStick(lx, ly);
+            }
+        }
+        return true;
+    return true;
+}
+
+void UI::handleEmptySelectorInput(bool& running) {
+    // Selettore senza giochi: menu e impostazioni riusano i loro handler,
+    // i tasti base restano vivi (B esce con lo stesso flusso di conferma,
+    // + apre menu o impostazioni come con giochi, - apre about).
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) {
+        if (event.type == SDL_QUIT) { running = false; return; }
+        if (showSettings_) { handleSettingsInput(event, running); continue; }
+        if (handleGameSelMenuEvent(event, running)) continue;
+        if (event.type != SDL_CONTROLLERBUTTONDOWN) continue;
+        markDirty();
+        switch (event.cbutton.button) {
+            case SDL_CONTROLLER_BUTTON_A: // Switch B = indietro/esci
+                if (selectedProfile_ >= 0) {
+                    freeGameIcons();
+                    account_.unmountSave();
+                    screen_ = AppScreen::ProfileSelector;
+                } else {
+                    if (!confirmQuitWithHold()) break;
+                    if (Settings::confirmExit() &&
+                        !showConfirmDialog(i18n::get(StrKey::ConfirmExitTitle),
+                                           i18n::get(StrKey::ConfirmExitBody)))
+                        break;
+                    running = false;
+                }
+                break;
+            case SDL_CONTROLLER_BUTTON_START: // + : menu rapido se ON, impostazioni se OFF
+                if (readQuickMenu(basePath_)) {
+                    showGameSelMenu_ = true;
+                    gameSelMenuCursor_ = 0;
+                    qmG_.reset(gameSelMenuActions());
+                } else {
+                    openSettings();
+                }
+                break;
+            case SDL_CONTROLLER_BUTTON_BACK: // - = about
+                showAbout_ = true;
+                break;
+            default: break;
+        }
+    }
+}
+
 void UI::handleGameSelectorInput(bool& running) {
     int numGames = (int)availableGames_.size();
-    if (numGames == 0) return;
+    // Zero giochi (ROM senza save, o cartella vuota): niente griglia da
+    // navigare, ma input dedicato con vie d'uscita (era `return` secco:
+    // nessun tasto rispondeva, neanche l'uscita — bug reale su R36S).
+    if (numGames == 0) { handleEmptySelectorInput(running); return; }
 
     const bool gallerySel_ = (gameSelectorLayout_ == GameSelectorLayout::Gallery);
 #ifdef OH_LINUX
@@ -2668,137 +2874,9 @@ void UI::handleGameSelectorInput(bool& running) {
         }
 
         // Game selector menu intercepts input
-        if (showGameSelMenu_) {
-            if (event.type == SDL_CONTROLLERBUTTONDOWN) {
-                markDirty();
-                switch (event.cbutton.button) {
-                    case SDL_CONTROLLER_BUTTON_DPAD_UP:
-                    case SDL_CONTROLLER_BUTTON_DPAD_LEFT: {
-                        int ms = (int)gameSelMenuShown().size();
-                        if (ms > 0) gameSelMenuCursor_ = (gameSelMenuCursor_ + ms - 1) % ms;
-                        break;
-                    }
-                    case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
-                    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: {
-                        int ms = (int)gameSelMenuShown().size();
-                        if (ms > 0) gameSelMenuCursor_ = (gameSelMenuCursor_ + 1) % ms;
-                        break;
-                    }
-                    case SDL_CONTROLLER_BUTTON_B: { // Switch A = conferma
-                        std::vector<GameSelMenuAction> actions = gameSelMenuShown();
-                        if (gameSelMenuCursor_ < 0 || gameSelMenuCursor_ >= (int)actions.size())
-                            break;
-                        GameSelMenuAction act = actions[gameSelMenuCursor_];
-                        if (!qmG_.expanding && qmG_.isGhost(act))
-                            break; // ghost in chiusura: nessuna azione
-                        switch (act) {
-                            case GameSelMenuAction::SwitchCore:
-                                g_cryptoEngine = (g_cryptoEngine == CryptoEngine::PK) ? CryptoEngine::OH : CryptoEngine::PK;
-                                saveCryptoEngine(basePath_, g_cryptoEngine);
-                                showGameSelMenu_ = false;
-                                break;
+        // Menu rapido + sopra il selettore (vedi helper sopra).
+        if (handleGameSelMenuEvent(event, running)) continue;
 
-                            case GameSelMenuAction::DebugLog: {
-                                // Toggle on/off, resta nel menu per feedback visivo.
-                                DebugLog::setEnabled(!DebugLog::enabled());
-                                // Il menu può essersi appena rimpicciolito (Send log
-                                // sparisce con debug off) — riaggancia il cursore.
-                                int ms = (int)gameSelMenuActions().size();
-                                if (gameSelMenuCursor_ >= ms) gameSelMenuCursor_ = ms - 1;
-                                break;
-                            }
-                            case GameSelMenuAction::ClearLog: {
-                                // Tiene solo le ultime righe: libera spazio SD e
-                                // sblocca l'invio quando il log accumulato e'
-                                // troppo grande per l'upload (richiesto esplicitamente).
-                                constexpr int KEEP_LINES = 200;
-                                if (DebugLog::clearLog(KEEP_LINES))
-                                    showMessageAndWait(i18n::get(StrKey::ClearLogTitle),
-                                        i18n::fmt(StrKey::ClearLogDone, std::to_string(KEEP_LINES)));
-                                else
-                                    showMessageAndWait(i18n::get(StrKey::ClearLogTitle),
-                                        i18n::get(StrKey::ClearLogFailed));
-                                break;
-                            }
-                            case GameSelMenuAction::SendLog:
-                                sendLogNow();
-                                break;
-                            case GameSelMenuAction::SendSave:
-                                if (gsDockIs(DockState::Item::Banks) || gsChevronActive() ||
-                                    gameSelCursor_ < 0 || gameSelCursor_ >= (int)availableGames_.size())
-                                    showMessageAndWait(i18n::get(StrKey::SendSaveTitle), i18n::get(StrKey::SendSaveNoGame));
-                                else
-                                    sendSaveFor(availableGames_[gameSelCursor_],
-                                                importedOccurrence(gameSelCursor_));
-                                break;
-                            case GameSelMenuAction::CrashReport:
-                                showGameSelMenu_ = false;
-                                openCrashList();
-                                break;
-                            case GameSelMenuAction::ImportSettings:
-                                showGameSelMenu_ = false;
-                                showImportSettings_ = true;
-                                importSettingsCursor_ = 0;
-                                break;
-                            case GameSelMenuAction::CheckUpdate:
-                                // Check for a newer NRO and (if found) install + relaunch
-                                showGameSelMenu_ = false;
-                                if (checkForUpdate()) {
-                                    running = false;
-                                    return;
-                                }
-                                break;
-                            case GameSelMenuAction::OpenSettings:
-                                showGameSelMenu_ = false;
-                                openSettings();
-                                break;
-                            case GameSelMenuAction::RemoteBox:
-                                showGameSelMenu_ = false;
-                                openRemoteBox();
-                                break;
-                            case GameSelMenuAction::ToggleDock: {
-                                if (!dockLoaded_) dockStateLoad();
-                                dockState_.visible = !dockState_.visible;
-                                if (!dockState_.visible) dockClearFocus();
-                                dockStateSave();
-                                showGameSelMenu_ = false;
-                                markDirty();
-                                break;
-                            }
-                            case GameSelMenuAction::ReorderDock:
-                                showGameSelMenu_ = false;
-                                if (!dockLoaded_) dockStateLoad();
-                                if (!dockState_.visible) {
-                                    dockState_.visible = true;
-                                    dockStateSave();
-                                }
-                                dockStateEnterReorderMode(0);
-                                markDirty();
-                                break;
-                            case GameSelMenuAction::Exit:
-                                DebugLog::line("nav: menu Exit -> QUIT");
-                                showGameSelMenu_ = false;
-                                running = false;
-                                return;
-                        }
-                        break;
-                    }
-                    case SDL_CONTROLLER_BUTTON_A: // Switch B = chiudi menu
-                    case SDL_CONTROLLER_BUTTON_X:
-                    case SDL_CONTROLLER_BUTTON_BACK: // - = cancel
-                        showGameSelMenu_ = false;
-                        break;
-                }
-            } else if (event.type == SDL_CONTROLLERAXISMOTION) {
-                if (event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX ||
-                    event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY) {
-                    int16_t lx = SDL_GameControllerGetAxis(pad_, SDL_CONTROLLER_AXIS_LEFTX);
-                    int16_t ly = SDL_GameControllerGetAxis(pad_, SDL_CONTROLLER_AXIS_LEFTY);
-                    updateStick(lx, ly);
-                }
-            }
-            continue;
-        }
 
         if (event.type == SDL_CONTROLLERBUTTONDOWN)
             markDirty();

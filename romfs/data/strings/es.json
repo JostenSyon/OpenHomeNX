@@ -53,6 +53,8 @@
     "select_game_dual": "Seleccionar juego (Banco doble)",
     "dual_bank_hint": "Usa el modo de titulo para transferir entre guardado y banco",
     "select_game": "Seleccionar juego",
+    "sel_empty_title": "Sin juegos",
+    "sel_empty_body": "Copia ROMs + partidas en {0}\n+ = menú    B = salir",
     "view_all_banks": "Ver todos los bancos",
     "status_game_back_page": "A: Seleccionar  B: Volver  L/R: Pagina  Y: Tema  -: Acerca de  +: Salir",
     "status_game_back": "A: Seleccionar  B: Volver  Y: Tema  -: Acerca de  +: Salir",

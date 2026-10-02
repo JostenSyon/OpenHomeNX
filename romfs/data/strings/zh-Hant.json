@@ -53,6 +53,8 @@
     "select_game_dual": "選擇遊戲（雙銀行）",
     "dual_bank_hint": "使用標題覆寫模式在存檔和銀行之間傳輸",
     "select_game": "選擇遊戲",
+    "sel_empty_title": "未找到遊戲",
+    "sel_empty_body": "將 ROM + 存檔複製到{0}\n+ = 選單    B = 退出",
     "view_all_banks": "檢視所有銀行",
     "status_game_back_page": "A：選擇  B：返回  L/R：翻頁  Y：主題  -：關於  +：退出",
     "status_game_back": "A：選擇  B：返回  Y：主題  -：關於  +：退出",

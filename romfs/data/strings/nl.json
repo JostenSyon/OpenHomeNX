@@ -53,6 +53,8 @@
     "select_game_dual": "Spel selecteren (Dubbele bank)",
     "dual_bank_hint": "Gebruik de titeloverschrijfmodus om tussen opslag en bank over te zetten",
     "select_game": "Spel selecteren",
+    "sel_empty_title": "Geen spellen gevonden",
+    "sel_empty_body": "Kopieer ROMs + saves naar {0}\n+ = menu    B = afsluiten",
     "view_all_banks": "Alle banken bekijken",
     "status_game_back_page": "A: Selecteren  B: Terug  L/R: Pagina  Y: Thema  -: Over  +: Afsluiten",
     "status_game_back": "A: Selecteren  B: Terug  Y: Thema  -: Over  +: Afsluiten",
