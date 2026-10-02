@@ -40,7 +40,11 @@ public:
     bool commitSave(); // false = fsdevCommitDevice fallito, mai ignorato in silenzio
 
     // Copy all files from a save directory to a backup directory.
-    static bool backupSaveDir(const std::string& srcDir, const std::string& dstDir);
+    // skip (nomi esatti, confronto sul solo entry name) esclude voci dalla
+    // copia — serve alla migrazione legacy Linux (romfs/update/binario sono
+    // gia' nel pacchetto nuovo, ricopiarli e' solo spreco su SD).
+    static bool backupSaveDir(const std::string& srcDir, const std::string& dstDir,
+                              const std::vector<std::string>& skip = {});
 
     // Recursively calculate total size of all files in a directory.
     static size_t calculateDirSize(const std::string& dir);

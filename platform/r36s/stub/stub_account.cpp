@@ -7,12 +7,14 @@
 #include "account.h"
 #include "path_utils.h"
 #include "debug_log.h"
+#include <algorithm>
 #include <cstring>
 #include <ctime>
 #include <dirent.h>
 #include <fstream>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <vector>
 
 bool AccountManager::init() {
     DebugLog::line("account: build Linux, profili Switch non disponibili");
@@ -71,7 +73,8 @@ bool AccountManager::commitSave() {
     return true; // niente da committare
 }
 
-bool AccountManager::backupSaveDir(const std::string& srcDir, const std::string& dstDir) {
+bool AccountManager::backupSaveDir(const std::string& srcDir, const std::string& dstDir,
+                                    const std::vector<std::string>& skip) {
     ensureDir(dstDir);
 
     DIR* dir = opendir(srcDir.c_str());
@@ -81,11 +84,12 @@ bool AccountManager::backupSaveDir(const std::string& srcDir, const std::string&
     struct dirent* entry;
     while ((entry = readdir(dir)) != nullptr) {
         if (entry->d_name[0] == '.') continue;
+        if (std::find(skip.begin(), skip.end(), entry->d_name) != skip.end()) continue;
         std::string srcPath = srcDir + entry->d_name;
         std::string dstPath = dstDir + entry->d_name;
         struct stat st;
         if (stat(srcPath.c_str(), &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) { backupSaveDir(srcPath + "/", dstPath + "/"); continue; }
+        if (S_ISDIR(st.st_mode)) { backupSaveDir(srcPath + "/", dstPath + "/", skip); continue; }
         std::ifstream src(srcPath, std::ios::binary);
         if (!src.is_open()) { ok = false; continue; }
         std::ofstream dst(dstPath, std::ios::binary);

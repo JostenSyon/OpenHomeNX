@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "name": "openhomenx.zip",
+  "items": [
+    "OpenHomeNX.sh",
+    "openhomenx"
+  ],
+  "items_opt": [],
+  "attr": {
+    "title": "OpenHomeNX",
+    "porter": "JostenSyon",
+    "desc": "Gestisci box, banche, save e pokedex dei giochi Pokemon (GB/GBC/GBA/NDS) con cover, backup automatici e sync di rete. Port di OpenHome/pkHouse per R36S.",
+    "genres": ["utilities"],
+    "arch": ["aarch64"]
+  }
+}

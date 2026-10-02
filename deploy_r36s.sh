@@ -32,7 +32,8 @@ echo "==> clean build R36S"
 rm -rf "$R36SDIR/build-r36s"
 make -C "$R36SDIR" r36s
 
-BIN="$R36SDIR/OpenHomeNX"
+BIN="$R36SDIR/OpenHomeNX.stripped"
+[ -f "$BIN" ] || BIN="$R36SDIR/OpenHomeNX"
 if [ ! -f "$BIN" ]; then echo "Build fallita: $BIN non trovato"; exit 1; fi
 echo "==> binario: $(ls -lh "$BIN" | awk '{print $9, $5}') $(md5 -q "$BIN" 2>/dev/null | cut -c1-8)"
 

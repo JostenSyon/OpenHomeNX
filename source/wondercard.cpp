@@ -10,6 +10,7 @@
 #include "encounter_server_date.h"
 #include "species_converter.h"
 #include "poke_crypto.h"
+#include "path_utils.h"
 #include <fstream>
 #include <cstdlib>
 #include <ctime>
@@ -98,8 +99,8 @@ static const std::string& getLocalizedSpeciesName(uint16_t natdex, int langId) {
     if (it == langSpeciesCache.end()) {
         // Load from romfs: species_{langId}.txt (English uses existing species_en.txt)
         std::string path = (langId == 2)
-            ? "romfs:/data/species_en.txt"
-            : "romfs:/data/species_" + std::to_string(langId) + ".txt";
+            ? romfsPath("data/species_en.txt")
+            : romfsPath("data/species_") + std::to_string(langId) + ".txt";
         std::ifstream f(path);
         std::vector<std::string> names;
         if (f.is_open()) {

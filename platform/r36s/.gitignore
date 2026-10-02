@@ -3,6 +3,7 @@ build/
 build-r36s/
 rust-target/
 OpenHomeNX
+OpenHomeNX.stripped
 rominfo_test
 *.o
 *.d

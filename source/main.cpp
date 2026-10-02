@@ -9,6 +9,7 @@
 #include "remote_sync.h"
 #include "app_version.h"
 #include "settings_cfg.h"
+#include "path_utils.h"
 
 #include <switch.h>
 #include <string>
@@ -60,8 +61,13 @@ int main(int argc, char* argv[]) {
         if (lstat("romfs:", &st) != 0) {
             if (::symlink("romfs", "romfs:") == 0)
                 std::fprintf(stderr, "ohnx: symlink romfs: creato\n");
-            else
-                std::fprintf(stderr, "ohnx: symlink romfs: FALLITO (errno=%d)\n", errno);
+            else {
+                // exFAT (/roms su R36S) non supporta i symlink: da qui in
+                // poi romfsPath() risolve "romfs/..." diretto (vedi
+                // path_utils.h). Mai silenzioso: senza asset la UI e' muta.
+                std::fprintf(stderr, "ohnx: symlink romfs: FALLITO (errno=%d), uso romfs/ diretto\n", errno);
+                g_romfsFlat = true;
+            }
             std::fflush(stderr);
         }
     }
@@ -94,6 +100,46 @@ int main(int argc, char* argv[]) {
         if (basePath != legacy && !newHasBanks && legacyHasBanks)
             AccountManager::backupSaveDir(legacy, basePath);
     }
+#ifdef OH_LINUX
+    // Migrazione una-tantum dal layout legacy (/home/ark/OpenHomeNX) al
+    // formato port unico (basePath = dir del binario, es.
+    // /roms/ports/openhomenx/). Scatta solo su installazione fresca che non
+    // ha ancora settings.cfg mentre la legacy li ha: copia tutto tranne
+    // romfs/update/binario (gia' nel pacchetto nuovo). Poi rimuove i
+    // launcher legacy (.sh in ports/tools) cosi' ES mostra una sola voce.
+    // La dir legacy resta al suo posto (backup implicito, l'utente la
+    // cancella a mano) — mai cancellare dati utente in automatico.
+    {
+        const std::string legacyLnx = "/home/ark/OpenHomeNX/";
+        struct stat st;
+        bool newHasCfg = (stat((basePath + "settings.cfg").c_str(), &st) == 0);
+        bool legacyHasCfg = (stat((legacyLnx + "settings.cfg").c_str(), &st) == 0);
+        if (basePath != legacyLnx && !newHasCfg && legacyHasCfg) {
+            std::fprintf(stderr, "ohnx: migrazione legacy %s -> %s\n",
+                         legacyLnx.c_str(), basePath.c_str());
+            std::fflush(stderr);
+            bool ok = AccountManager::backupSaveDir(legacyLnx, basePath,
+                                                    {"romfs", "romfs:", "update", "OpenHomeNX"});
+            bool verified = (stat((basePath + "settings.cfg").c_str(), &st) == 0);
+            std::fprintf(stderr, "ohnx: migrazione legacy %s (copy=%d verified=%d)\n",
+                         (ok && verified) ? "OK" : "FALLITA", (int)ok, (int)verified);
+            std::fflush(stderr);
+        }
+        if (basePath != legacyLnx) {
+            // Cleanup launcher legacy: non fatale, ma loggato (mai silenzio).
+            const char* stale[] = {
+                "/roms/ports/OpenHomeNX/OpenHomeNX.sh",
+                "/roms/tools/OpenHomeNX.sh",
+            };
+            for (const char* p : stale) {
+                if (::unlink(p) == 0)
+                    std::fprintf(stderr, "ohnx: rimosso launcher legacy %s\n", p);
+            }
+            ::rmdir("/roms/ports/OpenHomeNX"); // ok solo se vuota
+            std::fflush(stderr);
+        }
+    }
+#endif
 
     std::fprintf(stderr, "ohnx: basePath=%s\n", basePath.c_str());
     std::fflush(stderr);
@@ -273,11 +319,11 @@ int main(int argc, char* argv[]) {
     // "Updating..." card is correctly translated.
 
     // Load text data
-    SpeciesName::load("romfs:/data/species_en.txt");
-    MoveName::load("romfs:/data/moves_en.txt");
-    NatureName::load("romfs:/data/natures_en.txt");
-    AbilityName::load("romfs:/data/abilities_en.txt");
-    ItemName::load("romfs:/data/items_en.txt");
+    SpeciesName::load(romfsPath("data/species_en.txt"));
+    MoveName::load(romfsPath("data/moves_en.txt"));
+    NatureName::load(romfsPath("data/natures_en.txt"));
+    AbilityName::load(romfsPath("data/abilities_en.txt"));
+    ItemName::load(romfsPath("data/items_en.txt"));
     bootMark("nomi caricati");
 
     // Detect applet mode on Switch — bank-only access without save data

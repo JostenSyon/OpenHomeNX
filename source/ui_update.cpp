@@ -444,8 +444,9 @@ UI::NetCancelResult UI::downloadFileCancel(const std::string& url, const std::st
 }
 
 #ifdef OH_LINUX
-// Scompatta uno zip sopra la root (percorsi home/ark/... dentro l'archivio).
-// fork+exec di /usr/bin/unzip (presente su ArkOS), niente shell.
+// Scompatta uno zip sopra la root (percorsi home/... o roms/... dentro
+// l'archivio, secondo il formato del pacchetto). fork+exec di /usr/bin/unzip
+// (presente su ArkOS/dArkOSen), niente shell.
 static bool unzipToRoot(const std::string& zipPath, std::string& err) {
     pid_t pid = fork();
     if (pid < 0) { err = "fork fallita"; return false; }

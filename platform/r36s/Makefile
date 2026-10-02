@@ -158,4 +158,8 @@ r36s: docker-image
 				RUST_TARGET=aarch64-unknown-linux-gnu \
 				RUST_LIB=/src/r36s/rust-target/aarch64-unknown-linux-gnu/release/libopenhome_switch.a \
 				RUST_FLAGS='-p openhome_switch --features std' \
-			"
+			&& strip -o /src/r36s/OpenHomeNX.stripped /src/r36s/OpenHomeNX \
+			&& ls -la /src/r36s/OpenHomeNX.stripped \
+		"
+# OpenHomeNX.stripped = binario da distribuire (senza debug_info, ~5MB).
+# OpenHomeNX resta non-strippato per eventuali debug su device.

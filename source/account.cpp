@@ -8,6 +8,7 @@
 #include <ctime>
 #include <dirent.h>
 #include <fstream>
+#include <vector>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 
@@ -253,7 +254,8 @@ bool AccountManager::commitSave() {
     return rc >= 0;
 }
 
-bool AccountManager::backupSaveDir(const std::string& srcDir, const std::string& dstDir) {
+bool AccountManager::backupSaveDir(const std::string& srcDir, const std::string& dstDir,
+                                    const std::vector<std::string>& skip) {
     ensureDir(dstDir);
 
     DIR* dir = opendir(srcDir.c_str());
@@ -265,6 +267,8 @@ bool AccountManager::backupSaveDir(const std::string& srcDir, const std::string&
     while ((entry = readdir(dir)) != nullptr) {
         if (entry->d_name[0] == '.')
             continue;
+        if (std::find(skip.begin(), skip.end(), entry->d_name) != skip.end())
+            continue;
 
         std::string srcPath = srcDir + entry->d_name;
         std::string dstPath = dstDir + entry->d_name;
@@ -274,7 +278,7 @@ bool AccountManager::backupSaveDir(const std::string& srcDir, const std::string&
         if (stat(srcPath.c_str(), &st) != 0)
             continue;
         if (S_ISDIR(st.st_mode)) {
-            backupSaveDir(srcPath + "/", dstPath + "/");
+            backupSaveDir(srcPath + "/", dstPath + "/", skip);
             continue;
         }
 

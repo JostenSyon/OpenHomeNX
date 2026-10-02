@@ -7,7 +7,15 @@
 set -e
 
 export HOME=/home/ark
-cd /home/ark/OpenHomeNX
+# Dir dati location-aware: formato port unico (OpenHomeNX.sh in /roms/ports/
+# con dati in openhomenx/ accanto) prima, installazione legacy poi. Risolvere
+# rispetto alla posizione dello script copre anche SD2 (/roms2/ports).
+HERE="$(dirname "$(readlink -f "$0")")"
+if [ -x "$HERE/openhomenx/OpenHomeNX" ]; then
+  cd "$HERE/openhomenx"
+else
+  cd /home/ark/OpenHomeNX
+fi
 
 # Env SDL per il driver GPU Mali (R36S)
 export SDL_VIDEODRIVER=kmsdrm

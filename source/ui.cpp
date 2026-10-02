@@ -57,18 +57,22 @@ static int keyToPadFilter(void*, SDL_Event* ev) {
 #endif
 
 bool UI::init() {
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) < 0)
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) < 0) {
+        DebugLog::line("ui: SDL_Init FALLITO (%s)", SDL_GetError());
         return false;
+    }
 #ifdef __APPLE__
     SDL_SetEventFilter(keyToPadFilter, nullptr);
 #endif
 
     if (TTF_Init() < 0) {
+        DebugLog::line("ui: TTF_Init FALLITO (%s)", SDL_GetError());
         SDL_Quit();
         return false;
     }
 
     if ((IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG) & IMG_INIT_PNG) == 0) {
+        DebugLog::line("ui: IMG_Init FALLITO (%s)", SDL_GetError());
         TTF_Quit();
         SDL_Quit();
         return false;
@@ -84,6 +88,7 @@ bool UI::init() {
         SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
         SCREEN_W, SCREEN_H, winFlags);
     if (!window_) {
+        DebugLog::line("ui: CreateWindow FALLITO (%s)", SDL_GetError());
         IMG_Quit();
         TTF_Quit();
         SDL_Quit();
@@ -111,6 +116,13 @@ bool UI::init() {
 
     renderer_ = SDL_CreateRenderer(window_, -1,
         SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    if (!renderer_) {
+        // Fallback software: ambienti senza GLES (test headless con driver
+        // dummy, GPU non pronta). Mai fallimento silenzioso: loggato.
+        DebugLog::line("ui: renderer accelerated FALLITO (%s), provo software",
+                       SDL_GetError());
+        renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_SOFTWARE);
+    }
     if (!renderer_) {
         SDL_DestroyWindow(window_);
         IMG_Quit();
@@ -154,32 +166,32 @@ bool UI::init() {
     if (!font_ || !fontSmall_) {
 #ifdef OH_LINUX
         if (!font_)
-            font_ = TTF_OpenFont("romfs:/fonts/default.ttf", 18);
+            font_ = TTF_OpenFont(romfsPath("fonts/default.ttf").c_str(), 18);
         if (!fontSmall_)
-            fontSmall_ = TTF_OpenFont("romfs:/fonts/default.ttf", 14);
+            fontSmall_ = TTF_OpenFont(romfsPath("fonts/default.ttf").c_str(), 14);
 #else
         if (!font_)
-            font_ = TTF_OpenFont("romfs:/fonts/default.ttf", 18);
+            font_ = TTF_OpenFont(romfsPath("fonts/default.ttf").c_str(), 18);
         if (!fontSmall_)
-            fontSmall_ = TTF_OpenFont("romfs:/fonts/default.ttf", 14);
+            fontSmall_ = TTF_OpenFont(romfsPath("fonts/default.ttf").c_str(), 14);
 #endif
     }
 #ifdef OH_LINUX
     if (!fontLarge_)
-        fontLarge_ = TTF_OpenFont("romfs:/fonts/default.ttf", 28);
+        fontLarge_ = TTF_OpenFont(romfsPath("fonts/default.ttf").c_str(), 28);
     if (!fontAbout_)
-        fontAbout_ = TTF_OpenFont("romfs:/fonts/default.ttf", 20);
+        fontAbout_ = TTF_OpenFont(romfsPath("fonts/default.ttf").c_str(), 20);
 #else
     if (!fontLarge_)
-        fontLarge_ = TTF_OpenFont("romfs:/fonts/default.ttf", 28);
+        fontLarge_ = TTF_OpenFont(romfsPath("fonts/default.ttf").c_str(), 28);
     if (!fontAbout_)
-        fontAbout_ = TTF_OpenFont("romfs:/fonts/default.ttf", 20);
+        fontAbout_ = TTF_OpenFont(romfsPath("fonts/default.ttf").c_str(), 20);
 #endif
     if (!fontAbout_) fontAbout_ = font_; // mai nullo al draw
 
     // Load status icons
     {
-        const char* iconDir = "romfs:/icons/";
+        const std::string iconDir = romfsPath("icons/");
         auto loadIcon = [&](const char* name) -> SDL_Texture* {
             std::string path = std::string(iconDir) + name;
             SDL_Surface* s = IMG_Load(path.c_str());
@@ -220,7 +232,7 @@ bool UI::init() {
     // at tile scale).
     {
         auto loadLogo = [&](const char* name) -> SDL_Texture* {
-            std::string path = std::string("romfs:/logos/") + name + ".png";
+            std::string path = std::string(romfsPath("logos/")) + name + ".png";
             SDL_Surface* s = IMG_Load(path.c_str());
             if (!s) return nullptr;
             if (SDL_Surface* rr = roundCornersSurface(s, std::min(s->w, s->h) / 12)) {
@@ -242,7 +254,7 @@ bool UI::init() {
     {
         auto loadArt = [&](GameType g, const char* name) -> SDL_Texture* {
             for (const char* ext : {".png", ".jpg"}) {
-                std::string path = std::string("romfs:/boxart/") + name + ext;
+                std::string path = std::string(romfsPath("boxart/")) + name + ext;
                 SDL_Surface* raw = IMG_Load(path.c_str());
                 if (!raw) continue;
                 // Solo RBY (full-bleed): pre-crop quadrato + maschera, il draw
@@ -287,7 +299,7 @@ bool UI::init() {
     // Stesso pre-crop quadrato delle boxart (il draw ricampiona al centro).
     {
         auto loadBg = [&](const char* name) -> SDL_Texture* {
-            std::string path = std::string("romfs:/backgrounds/") + name + ".png";
+            std::string path = std::string(romfsPath("backgrounds/")) + name + ".png";
             SDL_Surface* s = IMG_Load(path.c_str());
             if (!s) return nullptr;
             int side = std::min(s->w, s->h);
@@ -373,9 +385,9 @@ void UI::shutdown() {
 void UI::showSplash(int holdMs, bool fadeOut) {
     if (!renderer_) return;
 
-    const char* splashPath = "romfs:/splash.png";
+    const std::string splashPath = romfsPath("splash.png");
 
-    SDL_Surface* surf = IMG_Load(splashPath);
+    SDL_Surface* surf = IMG_Load(splashPath.c_str());
     if (!surf) return;
 
     SDL_Texture* tex = SDL_CreateTextureFromSurface(renderer_, surf);
@@ -945,7 +957,7 @@ void UI::showLauncherPromptPopup() {
     // logo + titolo + sottotitolo) -- schiacciarlo per intero in un'icona
     // lo rende illeggibile/deformato. Ritagliamo invece solo il marchio
     // "H" quadrato al centro (crop fisso, l'immagine di boot non cambia).
-    SDL_Surface* surf = IMG_Load("romfs:/splash.png");
+    SDL_Surface* surf = IMG_Load(romfsPath("splash.png").c_str());
     SDL_Texture* icon = surf ? SDL_CreateTextureFromSurface(renderer_, surf) : nullptr;
     if (surf) SDL_FreeSurface(surf);
     SDL_Rect iconSrc = {520, 180, 240, 240};

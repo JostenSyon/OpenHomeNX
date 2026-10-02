@@ -1,4 +1,5 @@
 #include "i18n.h"
+#include "path_utils.h"
 
 #define JSON_NOEXCEPTION
 #include "json.hpp"
@@ -43,12 +44,12 @@ void init(const std::string& lang) {
     lang_ = lang;
 
     // Always load English as fallback
-    loadJson("romfs:/data/strings/en.json", fallback_);
+    loadJson(romfsPath("data/strings/en.json"), fallback_);
 
     if (lang == "en") {
         strings_ = fallback_;
     } else {
-        std::string path = "romfs:/data/strings/" + lang + ".json";
+        std::string path = romfsPath("data/strings/") + lang + ".json";
         if (!loadJson(path, strings_)) {
             // Fallback to English if translation file not found
             strings_ = fallback_;
@@ -92,7 +93,7 @@ const std::string& currentLang() {
 
 std::vector<std::string> availableLangs() {
     std::vector<std::string> langs;
-    DIR* dir = opendir("romfs:/data/strings");
+    DIR* dir = opendir(romfsPath("data/strings").c_str());
     if (!dir) {
         langs.push_back("en");
         return langs;

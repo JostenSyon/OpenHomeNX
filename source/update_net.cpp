@@ -40,13 +40,15 @@ bool ensureNifmLocked() {
     return true;
 }
 
-// romfs:/cacert.pem è opzionale. Se manca (target è un webserver HTTP locale,
-// oppure non lo abbiamo ancora impacchettato) si disattiva la verifica del
-// certificato: accettabile per uso personale, l'utente sceglie la sorgente.
-const char* kCaBundle = "romfs:/cacert.pem";
+// romfsPath("cacert.pem") e' opzionale. Se manca (target e' un webserver HTTP
+// locale, oppure non lo abbiamo ancora impacchettato) si disattiva la verifica
+// del certificato: accettabile per uso personale, l'utente sceglie la sorgente.
+// Funzione (non globale): il prefisso romfs dipende da g_romfsFlat, deciso in
+// main() DOPO l'init dei globali — un const globale congelerebbe "romfs:/".
+inline std::string caBundlePath() { return romfsPath("cacert.pem"); }
 
 bool caBundlePresent() {
-    FILE* f = std::fopen(kCaBundle, "rb");
+    FILE* f = std::fopen(caBundlePath().c_str(), "rb");
     if (f) { std::fclose(f); return true; }
     return false;
 }
@@ -111,7 +113,7 @@ void applyCommonOpts(CURL* c, const std::string& token, struct curl_slist** hdrs
     curl_easy_setopt(c, CURLOPT_TCP_KEEPIDLE, 30L);
     curl_easy_setopt(c, CURLOPT_TCP_KEEPINTVL, 10L);
     if (caBundlePresent()) {
-        curl_easy_setopt(c, CURLOPT_CAINFO, kCaBundle);
+        curl_easy_setopt(c, CURLOPT_CAINFO, caBundlePath().c_str());
     } else {
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
@@ -405,7 +407,7 @@ bool updateNetFetchBetaBase(const std::string& owner, const std::string& repo,
     curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 30L);
     if (caBundlePresent()) {
-        curl_easy_setopt(c, CURLOPT_CAINFO, kCaBundle);
+        curl_easy_setopt(c, CURLOPT_CAINFO, caBundlePath().c_str());
     } else {
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);

@@ -45,6 +45,21 @@ inline std::string romsDir() {
 #endif
 }
 
+// Accesso agli asset romfs. Su Switch e' un mount vero ("romfs:/..."), su
+// Linux un symlink "romfs:" -> "romfs" creato all'avvio — MA su filesystem
+// senza symlink (exFAT di /roms su R36S/dArkOSen) la creazione fallisce e
+// main.cpp alza g_romfsFlat: da li' in poi si usa "romfs/..." diretto.
+// Regola: mai letterali "romfs:/" sparsi, sempre romfsPath("sotto/path").
+#ifdef OH_LINUX
+inline bool g_romfsFlat = false;
+#endif
+inline std::string romfsPath(const std::string& sub) {
+#ifdef OH_LINUX
+    if (g_romfsFlat) return "romfs/" + sub;
+#endif
+    return "romfs:/" + sub;
+}
+
 inline bool ensureDir(const std::string& dir) {
     std::string cur;
     for (size_t i = 0; i < dir.size(); i++) {

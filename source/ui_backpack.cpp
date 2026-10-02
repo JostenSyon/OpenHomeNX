@@ -10,6 +10,7 @@
 #include "i18n.h"
 #include "debug_log.h"
 #include "backpack.h"
+#include "path_utils.h"
 #include "species_converter.h" // MoveName::get() per la mossa di MT/MN
 #include <algorithm>
 #include <cmath>
@@ -238,11 +239,11 @@ void UI::openBackpackOn(int selIdx) {
         std::string err;
         // Tutti i DB (Gen1/2/3/4/5): gameOk filtra per gioco, gli id
         // sovrapposti tra gen si risolvono con bpFindDefFor.
-        const char* dbFiles[5] = {"romfs:/data/items_gen1.json",
-                                  "romfs:/data/items_gen2.json",
-                                  "romfs:/data/items_gen3.json",
-                                  "romfs:/data/items_gen4.json",
-                                  "romfs:/data/items_gen5.json"};
+        const std::string dbFiles[5] = {romfsPath("data/items_gen1.json"),
+                                  romfsPath("data/items_gen2.json"),
+                                  romfsPath("data/items_gen3.json"),
+                                  romfsPath("data/items_gen4.json"),
+                                  romfsPath("data/items_gen5.json")};
         std::vector<Backpack::ItemDef> all;
         for (auto f : dbFiles) {
             std::vector<Backpack::ItemDef> one;

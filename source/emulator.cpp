@@ -93,7 +93,8 @@ bool launchInMgba(const std::string& mgbaPath, const std::string& romPath) {
     if (pid < 0) return false;
     if (pid == 0) {
         // Child: exec del comando retroarch. Dopo l'uscita di retroarch,
-        // /roms/ports/OpenHomeNX/OpenHomeNX.sh rilanciera' l'app (vedi lo
+        // /roms/ports/OpenHomeNX.sh (formato port unico; fallback legacy
+        // /roms/ports/OpenHomeNX/OpenHomeNX.sh) rilanciera' l'app (vedi lo
         // script di avvio). Qui basta lanciare retroarch e uscire.
         std::string core = retroarchCoreFor(romPath);
         // Path core di ArkOS (vedi es_systems.cfg). Fallback su path comuni.
