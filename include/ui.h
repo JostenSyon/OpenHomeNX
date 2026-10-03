@@ -20,8 +20,9 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
-#include <vector>
 #include <unordered_set>
+#include <set>
+#include <vector>
 #include <functional>
 #include <switch.h>
 
@@ -318,7 +319,7 @@ public:
     // "Updating…" card and returns true (caller must exit). Returns false when
     // there is nothing to bounce (caller continues a normal boot). Needs the
     // renderer already up (init()).
-    bool tryUpdateBounce(const std::string& basePath);
+    bool tryUpdateBounce(const std::string& basePath, bool runningIsNew);
 
 private:
     SDL_Window*          window_    = nullptr;
@@ -368,6 +369,23 @@ private:
     // a runtime col colore del tema — vedi drawBoxBackground()).
     std::unordered_map<int, SDL_Texture*> wallpaperTileCache_;
     SDL_Texture* getWallpaperTile(int idx);
+
+    // Cache dello sfondo box intero (stile Retro/Galleria): il redraw
+    // per-colonna/per-tile ogni frame costava ~600 linee + ~240 copy per
+    // pannello. Chiave auto-invalidante (stile, pattern, accento, misure,
+    // tema): nessun hook da mantenere, mismatch = re-render una tantum.
+    // Due slot MRU: i due pannelli (sinistra/destra) hanno chiavi diverse,
+    // con uno solo si ri-renderizzerebbe a ogni frame (thrash).
+    struct BoxBgKey {
+        int style = -1, pattern = -1, w = 0, h = 0, theme = -1;
+        Uint8 ar = 0, ag = 0, ab = 0;
+        bool operator==(const BoxBgKey& o) const {
+            return style == o.style && pattern == o.pattern && w == o.w &&
+                   h == o.h && theme == o.theme && ar == o.ar && ag == o.ag && ab == o.ab;
+        }
+    };
+    SDL_Texture* boxBgTex_[2] = {nullptr, nullptr};
+    BoxBgKey boxBgKey_[2];
 
     // Text texture cache: avoids re-rasterising identical strings every frame
     struct TextCacheKey {
@@ -537,7 +555,6 @@ private:
     // drawHeldOverlay). I puntini box sono in fondo al pannello, sotto la
     // griglia, stile paginazione iOS, con margine sia dalla griglia sopra
     // che dalla status bar sotto (vedi drawPanel).
-    static constexpr int BOX_HDR_H = 51;
     static constexpr int GRID_Y    = 66;
     static constexpr int HDR_TITLE_H = 20;
     static constexpr int BOX_DOTS_H  = 8;
@@ -561,7 +578,6 @@ private:
     // Stesso ridisegno di OH_LINUX sopra, piu' respiro perche' lo schermo e'
     // piu' alto (griglia 5 righe finisce a 644, poi margine/puntini/margine
     // prima della status bar).
-    static constexpr int BOX_HDR_H = 68;
     static constexpr int GRID_Y    = 84;
     static constexpr int HDR_TITLE_H = 28;
     static constexpr int BOX_DOTS_H  = 12;
@@ -803,15 +819,29 @@ private:
     // Vero se nessun popup/modale e' aperto (gate per il popup first-config).
     bool anyPopupOpen() const;
     // Helpers per il nuovo flusso picker + 3 bottoni (evita spam di dialog per ogni gioco)
+    // Una riga del picker: (candidato, copia). copyIdx -1 = solo-remoto
+    // (nessun locale), 0 = primaria, >0 = ombra (stesso gruppo, altro path).
+    // Righe separate per copia: ogni copia mostra il suo stato e si
+    // sincronizza da sola (la riga aggregata nascondeva quale copia era
+    // pending). Ritorna l'indice in outRows, outRows.size() = bulk,
+    // -1 = annulla.
+    struct SyncPickRow {
+        int candIdx = -1;
+        int copyIdx = -1;
+        GameType type = GameType::FR;
+        std::string localPath;
+        bool isNative = false;
+    };
     int pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates,
                            const std::string& host, const std::string& token,
                            const std::vector<ImportedGame>& localGames,
-                           const std::string& tmpDir);
+                           const std::string& tmpDir,
+                           std::vector<SyncPickRow>& outRows);
     // Glifi/overlay di stato sync (picker + progresso): st = codici RowSt di
     // ui_remotesync.cpp.
-    // Esegue fn (solo rete, niente UI/mount) su un worker mostrando subito
-    // l'overlay "Connessione..." con le frecce che ruotano.
-    void runWithConnecting(const std::function<void()>& fn);
+    // Rete sul worker con modale cancellabile (B) sul main: false se
+    // l'utente ha annullato (il risultato parziale va scartato).
+    bool runWithConnecting(const std::function<void()>& fn);
     void drawSyncStroke(int x1, int y1, int x2, int y2, SDL_Color col);
     void drawSyncRowGlyph(int st, int gx, int gy, float spin);
     void drawBulkProgress(const std::string& headline, int mode,
@@ -1304,6 +1334,9 @@ private:
     Bank bankLeft_;
     std::string leftBankName_;
     std::string leftBankPath_;
+    // Banche external skippate al save in questa sessione (scelta "salva solo
+    // le nostre"): i loro file non si toccano mai, niente dialog a ogni save.
+    std::set<std::string> extSkipSet_;
     Panel bankSelTarget_ = Panel::Bank;
 
     // Bank selector state
@@ -1732,6 +1765,11 @@ private:
     NetCancelResult downloadFileCancel(const std::string& url, const std::string& token,
                                       const std::string& dst, const std::string& sha,
                                       const std::string& ver, std::string& err);
+    // URL update via mDNS (role=="update") con doppio giro condiviso e
+    // modale cancellabile: "" se non trovato o annullato (cancelled=true).
+    std::string firstUpdateServerUrlCancel(bool& cancelled);
+    // Spazio minimo per update (download + staging): false = avvisato, stop.
+    bool checkUpdateSpace();
     int exitCode_ = 0;
     // Pump-loop modale condivisa: barra (idle o ultima riga) + hint B,
     // eventi (B = cancel, QUIT = cancel + ripubblicata), join alla fine.
@@ -1740,7 +1778,10 @@ private:
     // when it just wrote the new bytes onto the canonical .nro while running
     // from the throw-away .new — the caller should then bounce straight into
     // the real .nro instead of showing the app from the .new instance.
-    bool finalizePendingUpdate();
+    // runningIsNew = argv[0] finisce con ".nro.new" (boot usa-e-getta dal
+    // chainload): solo li' il canonico non e' in uso e si puo' copiare.
+    // Default false (check manuale = boot canonico): mai copiare nel dubbio.
+    bool finalizePendingUpdate(bool runningIsNew = false);
     void toggleSelect();
     void clearSelection();
     void beginYPress();

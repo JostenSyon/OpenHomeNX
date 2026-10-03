@@ -80,6 +80,8 @@ bool showRomsWithoutSave(); // Sviluppatore -> Mostra ROM senza save
 void setShowRomsWithoutSave(bool v);
 bool searchOtherLocalBanks(); // Sviluppatore -> Cerca altre banche locali (default OFF)
 void setSearchOtherLocalBanks(bool v);
+bool extBankWrite(); // Dati -> Banche esterne scrivibili (default OFF = sola lettura)
+void setExtBankWrite(bool v);
 bool showFrlgRoms(); // Sviluppatore -> Versioni ROM di FRLG: default OFF (nascoste se nativa)
 void setShowFrlgRoms(bool v);
 bool frlgAutoSync(); // Sviluppatore -> Auto-sync FRLG: default OFF finche' non e' provato

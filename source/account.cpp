@@ -226,11 +226,16 @@ std::string AccountManager::mountSave(int profileIndex, GameType game) {
     attr.save_data_type = FsSaveDataType_Account;
 
     Result rc = fsOpenSaveDataFileSystem(&saveFs_, FsSaveDataSpaceId_User, &attr);
-    if (R_FAILED(rc))
+    if (R_FAILED(rc)) {
+        DebugLog::line("account: mountSave fsOpen FALLITO rc=0x%X (title=%016llX profilo=%d)",
+                       (unsigned)rc, (unsigned long long)attr.application_id, profileIndex);
         return "";
+    }
 
     int devRc = fsdevMountDevice("save", saveFs_);
     if (devRc < 0) {
+        DebugLog::line("account: mountSave fsdevMount FALLITO rc=%d (title=%016llX profilo=%d)",
+                       devRc, (unsigned long long)attr.application_id, profileIndex);
         fsFsClose(&saveFs_);
         return "";
     }
@@ -241,7 +246,11 @@ std::string AccountManager::mountSave(int profileIndex, GameType game) {
 
 void AccountManager::unmountSave() {
     if (mounted_) {
-        fsdevUnmountDevice("save");
+        int rc = fsdevUnmountDevice("save");
+        // Mai silenzioso: un unmount fallito lascia il device montato e il
+        // mount successivo fallisce a sua volta (visto nel bulk sync).
+        if (rc != 0)
+            DebugLog::line("account: unmountSave FALLITO rc=%d (device forse ancora montato)", rc);
         mounted_ = false;
     }
 }

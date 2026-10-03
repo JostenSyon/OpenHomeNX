@@ -26,6 +26,7 @@
 #include <dirent.h>
 #include <fstream>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #ifdef OH_LINUX
 #include <unistd.h>
 #include <sys/wait.h>
@@ -35,18 +36,30 @@
 #endif
 
 
-namespace {
-// Scoperta silenziosa (nessun overlay/spinner/cancel) del primo server
-// update trovato via mDNS (_ohnx-sync._tcp, role=="update" — pubblicato da
-// tools/serve_upload.py / release.sh serve, mai dall'hub sync). Usata solo
-// come RETRY quando l'URL custom salvata in update.cfg fallisce: il caso
-// comune e' un IP DHCP cambiato da quando l'URL fu scritta, non serve
-// chiedere ogni volta all'utente di reinserirla a mano (R36S non ha
-// tastiera virtuale). Bloccante ~2s, va bene dentro un flusso che gia'
-// mostra il suo "Contacting..." attorno. Vuota se non trovato.
-std::string firstUpdateServerUrl() {
+// URL update via mDNS (role=="update", pubblicato da tools/serve_upload.py /
+// release.sh serve o dall'hub con --dist): retry quando l'URL custom salvata
+// fallisce (IP DHCP cambiato). Query con doppio giro condiviso su worker +
+// modale cancellabile (prima: singola query bloccante ~2s senza B).
+std::string UI::firstUpdateServerUrlCancel(bool& cancelled) {
+    cancelled = false;
     MdnsOhnxResult found[MDNS_MAX_RESULTS];
-    int n = mdnsQueryOhnx(found, MDNS_MAX_RESULTS, 2000, nullptr);
+    int n = -1;
+    BackgroundJob job;
+    auto worker = [&](BackgroundJob&) {
+        n = mdnsQueryOhnxRetry(found, MDNS_MAX_RESULTS, 2000, nullptr);
+    };
+    if (!job.start(worker)) {
+        DebugLog::line("update: mdns worker non partito, query sincrona");
+        n = mdnsQueryOhnxRetry(found, MDNS_MAX_RESULTS, 2000, nullptr);
+    } else {
+        bool cancel = false;
+        pumpJobCancel(job, cancel, i18n::fmt(StrKey::UpdateContacting, "mDNS"));
+        if (cancel) {
+            DebugLog::line("update: ricerca server mDNS annullata (B)");
+            cancelled = true;
+            return "";
+        }
+    }
     for (int i = 0; i < n; i++)
         if (std::string(found[i].role).find("update") != std::string::npos)
             return "http://" + std::string(found[i].ip) + ":" + std::to_string(found[i].port);
@@ -88,10 +101,159 @@ static std::string updateSourceLabel(const std::string& url) {    auto gh = url.
     const std::string& t = h.empty() ? url : h;
     return t.size() <= 48 ? t : "..." + t.substr(t.size() - 45);
 }
-// struct UpdateCfg: ora in include/ui.h (condivisa fra piu' file dopo lo split).
-} // namespace
+// Spazio per update Switch: download (19MB) + staging .new (19MB) vivono
+// insieme per un attimo — sotto soglia il download e' tempo buttato (e la
+// copia fallisce dopo). Mostra il motivo, mai un no-op muto.
+bool UI::checkUpdateSpace() {
+#ifdef OH_LINUX
+    return true;
+#else
+    constexpr long long NEED = 40LL * 1024 * 1024;
+    struct statvfs vfs;
+    long long freeBytes = -1;
+    if (statvfs("sdmc:/", &vfs) == 0)
+        freeBytes = (long long)vfs.f_bavail * vfs.f_bsize;
+    if (freeBytes >= 0 && freeBytes < NEED) {
+        DebugLog::line("update: spazio insufficiente (%lld MB < 40), non scarico", freeBytes / (1024 * 1024));
+        showMessageAndWait(i18n::get(StrKey::UpdateTitle),
+            i18n::fmt(StrKey::UpdateNoSpace, formatSize((size_t)freeBytes), formatSize((size_t)NEED)));
+        return false;
+    }
+    return true;
+#endif
+}
 
-// Da qui in poi FUORI dal namespace anonimo (non piu' solo senza `static`):
+#ifndef OH_LINUX
+// Sostituzione in-place del .nro IN USO. Tecnica da pkHouse
+// (source/update.cpp, funzione overwriteFile): fopen("wb") sul file in uso
+// fallisce a meta' (truncate = EIO) lasciando l'eseguibile corrotto —
+// crash visto dal vivo. Invece:
+//  1. backup del corrente (lettura sicura, mai scrittura sul file in uso);
+//  2. romfsExit: la RomFS e' montata dal nostro stesso file e blocca la
+//     scrittura (0xE02); romfsInit subito dopo, in ogni caso;
+//  3. scrittura via API FS native: create (ok se esiste) + open-write +
+//     setSize (copre anche build piu' piccole, niente coda) + commit;
+//  4. rilettura versione dal file: se non verifica, rollback dal backup.
+// Mai calling draw/asset nuovi fra romfsExit e romfsInit (solo showWorking
+// con texture gia' in RAM, come fa il chiamante).
+static bool overwriteRunningNro(const std::string& src, const std::string& dst,
+                                const std::string& wantedVer, std::string& err) {
+    std::string backup = dst + ".backup";
+    std::remove(backup.c_str());
+    if (!copyFileTo(dst, backup)) {
+        err = "backup del corrente fallito";
+        return false;
+    }
+    auto rollback = [&]() {
+        // Ripristino best-effort con la stessa via nativa; il backup resta
+        // se fallisce pure questo (meglio un file in piu' che uno in meno).
+        FsFileSystem* sd = fsdevGetDeviceFileSystem("sdmc");
+        if (!sd) return;
+        std::string bp = backup, dp = dst;
+        auto strip = [](std::string& p) {
+            size_t c = p.find(':');
+            if (c != std::string::npos) p.erase(0, c + 1);
+        };
+        strip(bp);
+        strip(dp);
+        FILE* in = std::fopen(backup.c_str(), "rb");
+        if (!in) return;
+        fseek(in, 0, SEEK_END);
+        long total = ftell(in);
+        rewind(in);
+        bool ok = total > 0;
+        FsFile file{};
+        if (ok && R_FAILED(fsFsOpenFile(sd, dp.c_str(), FsOpenMode_Write, &file))) ok = false;
+        if (ok && R_FAILED(fsFileSetSize(&file, total))) ok = false;
+        std::vector<char> buf(65536);
+        s64 off = 0;
+        while (ok && off < total) {
+            size_t got = fread(buf.data(), 1, buf.size(), in);
+            if (got == 0) { ok = false; break; }
+            if (R_FAILED(fsFileWrite(&file, off, buf.data(), got, FsWriteOption_None))) { ok = false; break; }
+            off += (s64)got;
+        }
+        fsFileClose(&file);
+        std::fclose(in);
+        if (ok) fsFsCommit(sd);
+    };
+
+    // Scrittura nativa del nuovo build sopra il corrente.
+    bool written = false;
+    std::string why;
+    romfsExit();
+    {
+        FsFileSystem* sd = fsdevGetDeviceFileSystem("sdmc");
+        FILE* in = sd ? std::fopen(src.c_str(), "rb") : nullptr;
+        long total = 0;
+        if (in) {
+            fseek(in, 0, SEEK_END);
+            total = ftell(in);
+            rewind(in);
+        }
+        std::string dp = dst;
+        size_t c = dp.find(':');
+        if (c != std::string::npos) dp.erase(0, c + 1);
+        FsFile file{};
+        bool ok = sd && in && total > 0;
+        if (ok && R_FAILED(fsFsCreateFile(sd, dp.c_str(), (s64)total, 0))) {
+            // Esiste gia': normale, si prosegue (create fallisce, non e' errore).
+        }
+        if (ok && R_FAILED(fsFsOpenFile(sd, dp.c_str(), FsOpenMode_Write, &file))) {
+            ok = false;
+            why = "apertura in scrittura fallita";
+        }
+        if (ok && R_FAILED(fsFileSetSize(&file, (s64)total))) {
+            ok = false;
+            why = "set size fallito";
+        }
+        std::vector<char> buf(65536);
+        s64 off = 0;
+        while (ok && off < total) {
+            size_t got = fread(buf.data(), 1, buf.size(), in);
+            if (got == 0) { ok = false; why = "lettura sorgente fallita"; break; }
+            Result wrc = fsFileWrite(&file, off, buf.data(), got, FsWriteOption_None);
+            if (R_FAILED(wrc)) { ok = false; why = "scrittura fallita"; break; }
+            off += (s64)got;
+        }
+        fsFileClose(&file);
+        if (in) std::fclose(in);
+        if (ok && R_FAILED(fsFsCommit(sd))) {
+            ok = false;
+            why = "commit SD fallito";
+        }
+        written = ok;
+        if (!ok && why.empty()) why = "sconosciuto";
+    }
+    romfsInit();
+    if (!written) {
+        DebugLog::line("update: in-place nativo FALLITO (%s), rollback", why.c_str());
+        rollback();
+        err = why;
+        return false;
+    }
+    // Read-back: la versione su disco deve essere quella voluta, altrimenti
+    // rollback (stessa garanzia di pkHouse).
+    std::string gotVer;
+    if (!readNroDisplayVersion(dst, gotVer) || compareVersionStrings(gotVer, wantedVer) != 0) {
+        DebugLog::line("update: in-place verifica FALLITA (letto '%s', voluto '%s'), rollback",
+                       gotVer.c_str(), wantedVer.c_str());
+        rollback();
+        err = "verifica post-scrittura fallita";
+        return false;
+    }
+    std::remove(backup.c_str());
+    return true;
+}
+#else // OH_LINUX: percorso Switch morto qui (R36S usa zip+exit42): mai in-place.
+static bool overwriteRunningNro(const std::string&, const std::string&,
+                                const std::string&, std::string& err) {
+    err = "non supportato su Linux";
+    return false;
+}
+#endif // !OH_LINUX
+
+// Da qui in poi metodi UI:: (fuori da qualunque namespace).
 // updateCfgPaths/fileHasKey/updateCfgHome/parseUpdateCfgFile/readUpdateCfg
 // servono anche a ui_selectors.cpp/ui_backups.cpp/ui_settings.cpp dopo lo
 // split, e l'anonymous namespace da solo le avrebbe rese comunque
@@ -204,12 +366,33 @@ bool readUpdateCfg(const std::string& basePath, UpdateCfg& out) {
 // boot, not only when the user opens "Check for update" — otherwise .nro
 // stays stale (hbmenu keeps launching the old build) and the residual
 // nextLoad keeps relaunching .new, which looks like a double restart.
-bool UI::finalizePendingUpdate() {
+bool UI::finalizePendingUpdate(bool runningIsNew) {
     const std::string runningNro = basePath_ + "OpenHomeNX.nro";
     const std::string pending = runningNro + ".new";
     struct stat st;
     if (stat(pending.c_str(), &st) != 0)
         return false;                   // nothing pending
+
+    // Giriamo dal canonico (chainload nel .new ignorato dal loader, o
+    // rilancio da hbmenu): il .nro in uso NON si tocca. Su SD (FAT) la
+    // sovrascrittura di un file aperto non fallisce — corrompe l'immagine
+    // in esecuzione e crasha appena esegue codice paginato (visto dal vivo
+    // in update). Mai copiare qui: prima pulisci un eventuale resto gia'
+    // applicato (marcatore .applied: rimozione sicura sempre), poi ri-armo
+    // il nextLoad e basta — il finalize vero avverra' dal boot .new.
+    if (!runningIsNew) {
+        const std::string appliedMarker = pending + ".applied";
+        struct stat mst;
+        if (stat(appliedMarker.c_str(), &mst) == 0) {
+            std::remove(pending.c_str());
+            std::remove(appliedMarker.c_str());
+            DebugLog::line("update: resto gia' applicato (marcatore), .new rimosso dal canonico");
+            return false;
+        }
+        DebugLog::line("update: pending presente ma giro dal canonico, niente copia (sovrascrivere l'eseguibile = crash) — re-arm nextLoad");
+        if (envHasNextLoad()) envSetNextLoad(pending.c_str(), pending.c_str());
+        return false;
+    }
 
     // NOTE: never call envSetNextLoad("", "") to "clear" a pending nextLoad.
     // Setting it to an empty path makes hbloader try to chainload "" on the
@@ -311,10 +494,9 @@ bool UI::finalizePendingUpdate() {
         return false;
     }
 
-    // We are running from the canonical .nro (hbloader ignored the nextLoad,
-    // or the user relaunched from hbmenu), so it is in use and can't be
-    // overwritten. Re-arm the nextLoad so the next restart lands on .new,
-    // where this boot-time finalize can consolidate it. Keep .new.
+    // Copia fallita partendo dal boot .new (es. SD rimossa a meta'): il
+    // canonico e' comunque intatto. Re-arm del nextLoad per riprovare al
+    // prossimo riavvio. Keep .new.
     DebugLog::line("update: canonical %s in use, re-arming nextLoad -> %s",
                    runningNro.c_str(), pending.c_str());
     if (envHasNextLoad()) envSetNextLoad(pending.c_str(), pending.c_str());
@@ -327,11 +509,11 @@ bool UI::finalizePendingUpdate() {
 // exits straight away (libnx then chainloads the nextLoad). Returns false when
 // there is nothing to bounce (a stale .new was just cleared) — main() then
 // continues a normal boot. Needs init() (renderer) already done.
-bool UI::tryUpdateBounce(const std::string& basePath) {
+bool UI::tryUpdateBounce(const std::string& basePath, bool runningIsNew) {
     basePath_ = basePath;
     // Card PRIMA della copia finalize (18MB a schermo nero sembravano un hang).
     showWorking(i18n::get(StrKey::UpdateUpdating));
-    if (!finalizePendingUpdate())
+    if (!finalizePendingUpdate(runningIsNew))
         return false;
     // finalizePendingUpdate() armed envSetNextLoad(the real .nro). Draw one
     // frame of the card so the chainload isn't a black gap, then let main exit.
@@ -514,8 +696,11 @@ bool UI::checkForUpdateR36S(const std::string& curVer) {
     if (ifr == NetCancelResult::Failed && !cfg.url.empty()) {
         // URL custom irraggiungibile: il caso comune e' un IP DHCP cambiato
         // da quando fu salvata (R36S non ha tastiera per corregerla a mano)
-        // — riprova UNA volta via mDNS prima di arrenderti (feedback diretto).
-        std::string mdnsUrl = firstUpdateServerUrl();
+        // — riprova UNA volta via mDNS prima di arrenderti (modale
+        // cancellabile, come gli altri flussi rete).
+        bool mdnsCancelled = false;
+        std::string mdnsUrl = firstUpdateServerUrlCancel(mdnsCancelled);
+        if (mdnsCancelled) return false;
         DebugLog::line("update: r36s retry mDNS -> %s",
                        mdnsUrl.empty() ? "nessun server trovato" : mdnsUrl.c_str());
         if (!mdnsUrl.empty() && mdnsUrl != netUrl) {
@@ -748,7 +933,9 @@ bool UI::checkForUpdate(bool usbOnly) {
                 if (ifr == NetCancelResult::Failed && !cfg.url.empty()) {
                     // Stesso retry di checkForUpdateR36S: URL custom
                     // irraggiungibile, il caso comune e' un IP DHCP cambiato.
-                    std::string mdnsUrl = firstUpdateServerUrl();
+                    bool mdnsCancelled = false;
+                    std::string mdnsUrl = firstUpdateServerUrlCancel(mdnsCancelled);
+                    if (mdnsCancelled) return false;
                     if (!mdnsUrl.empty() && mdnsUrl != netUrl) {
                         DebugLog::line("update: url custom fallita (%s), riprovo via mDNS -> %s",
                                        err.c_str(), mdnsUrl.c_str());
@@ -776,6 +963,7 @@ bool UI::checkForUpdate(bool usbOnly) {
                                 i18n::fmt(StrKey::UpdateAvailNetBody, info.version, curVer, updateSourceLabel(netUrl))))
                             return false;
                         removeStaleLocalUpdates(basePath_, runningNro);
+                        if (!checkUpdateSpace()) return false;
                         const std::string dst = basePath_ + "update/OpenHomeNX.nro";
                         NetCancelResult dlr = downloadFileCancel(info.nroUrl, cfg.token, dst,
                                                                 info.sha256, info.version, err);
@@ -800,6 +988,7 @@ bool UI::checkForUpdate(bool usbOnly) {
                                               updateSourceLabel(netUrl))))
                                 return false;
                             removeStaleLocalUpdates(basePath_, runningNro);
+                            if (!checkUpdateSpace()) return false;
                             const std::string dst = basePath_ + "update/OpenHomeNX.nro";
                             NetCancelResult dlr = downloadFileCancel(info.nroUrl, cfg.token, dst,
                                                                     info.sha256, info.version, err);
@@ -849,6 +1038,7 @@ bool UI::checkForUpdate(bool usbOnly) {
                                     i18n::fmt(StrKey::UpdateSameDbgBody, curVer, localShort,
                                               info.version, remoteShort))) {
                                 removeStaleLocalUpdates(basePath_, runningNro);
+                                if (!checkUpdateSpace()) return false;
                                 const std::string dst = basePath_ + "update/OpenHomeNX.nro";
                                 NetCancelResult dlr = downloadFileCancel(info.nroUrl, cfg.token, dst,
                                                                         info.sha256, info.version, err);
@@ -900,6 +1090,17 @@ bool UI::checkForUpdate(bool usbOnly) {
     // deve poter riapplicarsi, non essere scartato come "gia' visto".
     std::remove((tmp + ".applied").c_str());
     if (!copyFileTo(foundPath, tmp)) {
+        // Mai muto: errno + spazio libero dicono se e' SD piena (il caso
+        // comune: servono ~38MB transienti fra sorgente e .new).
+        int ec = errno;
+        long long freeMB = -1;
+        struct statvfs vfs;
+        if (statvfs("sdmc:/", &vfs) == 0)
+            freeMB = (long long)vfs.f_bavail * vfs.f_bsize / (1024 * 1024);
+        struct stat sst;
+        long long srcBytes = (stat(foundPath.c_str(), &sst) == 0) ? (long long)sst.st_size : -1;
+        DebugLog::line("update: copia %s -> %s FALLITA (errno=%d, sorgente=%lld B, liberi=%lld MB)",
+                       foundPath.c_str(), tmp.c_str(), ec, srcBytes, freeMB);
         std::remove(tmp.c_str());
         showMessageAndWait(i18n::get(StrKey::UpdateTitle), i18n::get(StrKey::UpdateCopyFailed));
         return false;
@@ -917,7 +1118,11 @@ bool UI::checkForUpdate(bool usbOnly) {
     }
     // NON ELIMINARE questo tentativo in-place, anche se sul forwarder fallisce
     // sempre e cade nel fallback sotto (bisect 2026-09-28, vedi e179965).
-    if (copyFileTo(tmp, runningNro)) {
+    // Via nativa pkHouse-style (backup + romfsExit + commit + verifica +
+    // rollback): MAI fopen("wb") sul file in uso (truncate = EIO a meta' e
+    // crash, visto dal vivo 2026-10-02).
+    std::string owErr;
+    if (overwriteRunningNro(tmp, runningNro, foundVer, owErr)) {
         DebugLog::line("update: overwrote %s in place -> v%s", runningNro.c_str(), foundVer.c_str());
         std::remove(tmp.c_str());
         if (envHasNextLoad()) envSetNextLoad(runningNro.c_str(), runningNro.c_str());

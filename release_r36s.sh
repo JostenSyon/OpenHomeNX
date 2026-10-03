@@ -22,11 +22,11 @@ VERSION="$(grep -m1 '^APP_VERSION' Makefile | sed -E 's/^APP_VERSION[[:space:]]*
 [ -n "$VERSION" ] || { echo "APP_VERSION non trovata nel Makefile"; exit 1; }
 
 echo "==> package R36S (v$VERSION)"
-./platform/r36s/package_r36s.sh
+./platform/r36s/package_r36s.sh --port
 
 # Chiave "nro" (non "zip"): il fetcher legge version/nro/sha256 come
 # latest.json, il valore e' l'URL del payload (qui lo zip). Zero rami in piu'.
-ZIP="OpenHomeNX-r36s-v$VERSION.zip"
+ZIP="OpenHomeNX-port-v$VERSION.zip"
 [ -f "dist/$ZIP" ] || { echo "Zip mancante: dist/$ZIP"; exit 1; }
 SHA="$(shasum -a 256 "dist/$ZIP" | cut -d' ' -f1)"
 printf '{\n  "version": "%s",\n  "nro": "%s",\n  "sha256": "%s"\n}\n' \

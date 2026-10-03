@@ -14,7 +14,18 @@
 #
 # Uso: ./deploy_r36s.sh 192.168.4.40
 #      ./deploy_r36s.sh 192.168.4.40 ark ark   # user/pass espliciti
+#      ./deploy_r36s.sh 192.168.4.12 --port    # formato port unico
+#                         (roms/ports/OpenHomeNX.sh + roms/ports/openhomenx/):
+#                         una sola cartella dati, migrazione automatica dal
+#                         layout legacy al primo avvio. --port puo' stare in
+#                         qualsiasi posizione fra gli argomenti.
 set -e
+PORT=0
+ARGS=()
+for a in "$@"; do
+  if [ "$a" = "--port" ]; then PORT=1; else ARGS+=("$a"); fi
+done
+set -- "${ARGS[@]}"
 if [ "$1" = "-clean" ] || [ "$1" = "--clean" ]; then shift; fi # retrocompat, ora e' sempre pulita
 IP="${1:-192.168.4.40}"
 USER="${2:-ark}"
@@ -46,6 +57,22 @@ if command -v sshpass >/dev/null 2>&1 && [ -n "$PASS" ]; then
 fi
 
 echo "==> deploy su $USER@$IP"
+if [ "$PORT" = "1" ]; then
+  # Formato port unico: tutto sotto /roms/ports/openhomenx, launcher .sh
+  # accanto (stesso layout dello zip --port: questo deploy ne e' l'equivalente
+  # via rete). Dati legacy migrati dall'app al primo avvio (vedi main.cpp).
+  $SSH "$USER@$IP" 'pkill -9 -x OpenHomeNX 2>/dev/null; mkdir -p /roms/ports/openhomenx && echo ok' 2>&1 | tail -1
+  $SCP "$BIN" "$USER@$IP:/roms/ports/openhomenx/OpenHomeNX" 2>&1 | tail -1
+  $SCP "$PROJ/tools/OpenHomeNX.sh" "$USER@$IP:/roms/ports/OpenHomeNX.sh" 2>&1 | tail -1
+  if [ -f "$PROJ/platform/r36s/port-meta/port.json" ]; then
+    $SCP "$PROJ/platform/r36s/port-meta/port.json" "$PROJ/platform/r36s/port-meta/README.md" "$USER@$IP:/roms/ports/openhomenx/" 2>&1 | tail -1
+  fi
+  echo "==> sync romfs (rsync)"
+  rsync -az --delete -e "$SSH" "$PROJ/romfs/" "$USER@$IP:/roms/ports/openhomenx/romfs/"
+  $SSH "$USER@$IP" 'chmod +x /roms/ports/openhomenx/OpenHomeNX /roms/ports/OpenHomeNX.sh 2>/dev/null; md5sum /roms/ports/openhomenx/OpenHomeNX | cut -d" " -f1 | head -1; echo "deploy ok (port)"' 2>&1 | tail -5
+  echo "==> fatto. Lancia da ES Ports -> OpenHomeNX"
+  exit 0
+fi
 # kill vecchia istanza (non fatale)
 $SSH "$USER@$IP" 'pkill -9 -x OpenHomeNX 2>/dev/null; echo ok' 2>&1 | tail -1
 # binario in entrambe le posizioni (Tools usa /home/ark, Ports usa /roms/ports)

@@ -560,7 +560,16 @@ void UI::syncFrlgSaves(bool silent) {
             if (!haveRomBk) autoBackupFileSave(ig.type, romFile);
         }
         bool natWins = ta > tb;
-        if (copyFileTo(natWins ? natFile : romFile, natWins ? romFile : natFile)) {
+        bool okCopy = copyFileTo(natWins ? natFile : romFile, natWins ? romFile : natFile);
+        // Scrittura verso il nativo: commit obbligatorio su Horizon (stesso
+        // bug del bulk sync: senza, il mount dopo rilegge i dati vecchi).
+        bool okCommit = true;
+        if (okCopy && !natWins) {
+            okCommit = account_.commitSave();
+            if (!okCommit)
+                DebugLog::line("frlg-sync: commitSave FALLITO dopo scrittura nativo");
+        }
+        if (okCopy && okCommit) {
             synced++;
             DebugLog::line("frlg-sync: %s %s -> %s %s (%ld vs %ld s)",
                 gameInfo(nat).gameTag, (natWins ? "nativo" : "rom"),

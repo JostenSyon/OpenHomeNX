@@ -1,6 +1,7 @@
 #include "bank_manager.h"
 #include "path_utils.h"
 #include "settings_cfg.h"
+#include "debug_log.h"
 #include "i18n.h"
 #include <algorithm>
 #include <cctype>
@@ -9,6 +10,24 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unordered_map>
+
+namespace {
+// Riempie i campi di probe di una BankInfo (valid/crossGen/occupiedSlots):
+// un .bin con magic giusto ma non apribile e' corrotto, non una banca vuota.
+void fillBankProbe(const std::string& fullPath, BankInfo& info) {
+    info.fullPath = fullPath;
+    info.valid = Bank::isValidFile(fullPath);
+    info.crossGen = info.valid && Bank::isCrossGenFile(fullPath);
+    int occ = info.valid ? BankManager::countOccupied(fullPath) : -1;
+    if (occ < 0) {
+        info.valid = false;
+        info.crossGen = false;
+        info.occupiedSlots = 0;
+    } else {
+        info.occupiedSlots = occ;
+    }
+}
+} // namespace
 
 bool BankManager::init(const std::string& basePath, GameType game) {
     basePath_ = basePath;
@@ -94,11 +113,8 @@ void BankManager::refreshAll() {
 
             BankInfo info;
             info.name = name.substr(0, name.size() - 4);
-            info.fullPath = fullPath;
-            info.valid = Bank::isValidFile(fullPath);
-            info.crossGen = info.valid && Bank::isCrossGenFile(fullPath);
-            info.occupiedSlots = info.valid ? countOccupied(fullPath) : 0;
             info.game = g;
+            fillBankProbe(fullPath, info);
             bankList_.push_back(info);
         }
         closedir(d);
@@ -157,12 +173,21 @@ void BankManager::scanExternalBanksInto(std::vector<BankInfo>& out, const GameTy
     DIR* switchRoot = opendir(switchDir.c_str());
     if (!switchRoot) return;
     struct dirent* se;
+    int siblingsSeen = 0;
     while ((se = readdir(switchRoot)) != nullptr) {
         std::string sibling = se->d_name;
         if (sibling == "." || sibling == ".." || sibling == ownFolder) continue;
         std::string siblingDir = switchDir + sibling + "/";
         struct stat sst;
-        if (stat(siblingDir.c_str(), &sst) != 0 || !S_ISDIR(sst.st_mode)) continue;
+        // lstat, non stat: un symlink banks/X -> /altrove uscirebbe da
+        // switchDir. Mai seguire link fuori dalla nostra root.
+        if (lstat(siblingDir.c_str(), &sst) != 0 || !S_ISDIR(sst.st_mode)) continue;
+        if (S_ISLNK(sst.st_mode)) continue;
+        // Cap anti fan-out: ogni sibling costa open+full-load per .bin.
+        if (++siblingsSeen > 32) {
+            DebugLog::line("bank: scan external, stop a 32 sibling (cap)");
+            break;
+        }
 
         std::string banksParent = siblingDir + "banks/";
         DIR* parent = opendir(banksParent.c_str());
@@ -192,6 +217,9 @@ void BankManager::scanExternalBanksInto(std::vector<BankInfo>& out, const GameTy
                 std::string fullPath = dir + name;
                 // Solo file validi: mai elencare uno "stray .bin" di
                 // un'altra app come se fosse un problema nostro da segnalare.
+                // lstat: niente symlink (stesso motivo dei sibling sopra).
+                struct stat fst;
+                if (lstat(fullPath.c_str(), &fst) != 0 || S_ISLNK(fst.st_mode)) continue;
                 if (!Bank::isValidFile(fullPath)) continue;
 
                 // Etichetta generica ("altra banca locale"), mai il nome della
@@ -212,12 +240,9 @@ void BankManager::scanExternalBanksInto(std::vector<BankInfo>& out, const GameTy
 
                 BankInfo info;
                 info.name = finalName;
-                info.fullPath = fullPath;
-                info.valid = true;
-                info.crossGen = Bank::isCrossGenFile(fullPath);
-                info.occupiedSlots = countOccupied(fullPath);
                 info.game = g;
                 info.external = true;
+                fillBankProbe(fullPath, info);
                 out.push_back(info);
             }
             closedir(d);
@@ -271,11 +296,8 @@ void BankManager::refresh() {
 
         BankInfo info;
         info.name = stem;
-        info.fullPath = fullPath;
-        info.valid = Bank::isValidFile(fullPath);
-        info.crossGen = info.valid && Bank::isCrossGenFile(fullPath);
-        info.occupiedSlots = info.valid ? countOccupied(fullPath) : 0;
         info.game = game_;
+        fillBankProbe(fullPath, info);
         bankList_.push_back(info);
     }
     closedir(dir);
@@ -299,7 +321,7 @@ const std::vector<BankInfo>& BankManager::list() const {
 int BankManager::countOccupied(const std::string& filePath) {
     Bank temp;
     if (!temp.load(filePath))
-        return 0;
+        return -1; // corrotto/troncato: il chiamante marca invalido (vedi header)
 
     int count = 0;
     for (int box = 0; box < temp.boxCount(); box++) {
@@ -367,6 +389,16 @@ bool BankManager::deleteBank(const std::string& name) {
     if (!info)
         return false;
 
+    // Banche external = file di un'altra app: non spostarlo mai nel nostro
+    // trash (sparirebbe all'altra app). Rifiuto esplicito, loggato: il
+    // chiamante mostra il motivo (mai un false muto). In modalita'
+    // scrivibile (spunta Dati) l'utente lo fa apposta: si procede (il file
+    // finisce nel nostro trash, recuperabile).
+    if (info->external && !Settings::extBankWrite()) {
+        DebugLog::line("bank: delete rifiutato, '%s' e' external sola-lettura", name.c_str());
+        return false;
+    }
+
     // Soft delete: move the file into a trash area instead of removing it,
     // preserving the per-game folder layout so it stays recoverable:
     //   banks/<game>/Name.bin  ->  banks/trash/<game>/Name.bin
@@ -408,7 +440,28 @@ bool BankManager::renameBank(const std::string& oldName, const std::string& newN
     if (oldPath.empty())
         return false;
 
-    std::string newPath = banksDir_ + safe + ".bin";
+    // Come deleteBank: un rename sposterebbe fisicamente il file dell'altra
+    // app dentro la nostra banks/ (furto). Rifiuto esplicito + messaggio,
+    // TRANNE in modalita' scrivibile (spunta Dati): li' si rinomina SUL
+    // POSTO, nella sua cartella (stesso file, nuovo nome — RUBA davvero).
+    bool isExt = false;
+    for (const auto& b : bankList_) {
+        if (b.name == oldName && b.external) { isExt = true; break; }
+    }
+    if (isExt && !Settings::extBankWrite()) {
+        DebugLog::line("bank: rename rifiutato, '%s' e' external sola-lettura", oldName.c_str());
+        return false;
+    }
+
+    std::string newPath;
+    if (isExt) {
+        // Modalita' scrivibile: stesso file, nuovo nome, SUA cartella.
+        auto slash = oldPath.find_last_of("/\\");
+        std::string dir = (slash == std::string::npos) ? "" : oldPath.substr(0, slash + 1);
+        newPath = dir + safe + ".bin";
+    } else {
+        newPath = banksDir_ + safe + ".bin";
+    }
 
     // Don't overwrite existing bank
     struct stat st;
@@ -428,8 +481,57 @@ std::string BankManager::loadBank(const std::string& name, Bank& bank) {
     if (path.empty())
         return "";
 
-    bank.load(path);
+    // Load che fallisce (file corrotto dopo la scansione): mai aprire come
+    // banca vuota, il save successivo lo sovrascriverebbe.
+    if (!bank.load(path)) {
+        DebugLog::line("bank: load FALLITO per '%s' (%s), non apro", name.c_str(), path.c_str());
+        return "";
+    }
     return path;
+}
+
+bool BankManager::isExternalPath(const std::string& path) const {
+    for (const auto& b : bankList_) {
+        if (b.external && b.fullPath == path)
+            return true;
+    }
+    return false;
+}
+
+std::string BankManager::adoptExternalPath(const std::string& path, const std::string& renameTo) {
+    const BankInfo* info = nullptr;
+    for (const auto& b : bankList_) {
+        if (b.external && b.fullPath == path) { info = &b; break; }
+    }
+    if (!info) return "";
+    // Nome file d'origine (senza suffissi nostri): "Default.bin" resta
+    // "Default", non "Default (banca condivisa)".
+    std::string stem = info->fullPath;
+    auto slash = stem.find_last_of("/\\");
+    if (slash != std::string::npos) stem = stem.substr(slash + 1);
+    if (stem.size() > 4 && stem.substr(stem.size() - 4) == ".bin")
+        stem = stem.substr(0, stem.size() - 4);
+    std::string safe = sanitizeName(renameTo.empty() ? stem : renameTo);
+    if (safe.empty()) return "";
+    std::string folder = bankFolderNameOf(info->game);
+#ifdef OH_LINUX
+    for (auto& c : folder) c = (char)tolower((unsigned char)c);
+#endif
+    std::string destDir = basePath_ + "banks/" + folder + "/";
+    ensureDir(destDir.c_str());
+    std::string dest = destDir + safe + ".bin";
+    struct stat st;
+    for (int i = 2; stat(dest.c_str(), &st) == 0; i++)
+        dest = destDir + safe + " (" + std::to_string(i) + ").bin";
+    if (!copyFile(info->fullPath, dest)) {
+        DebugLog::line("bank: adopt FALLITO (copia %s -> %s)", info->fullPath.c_str(), dest.c_str());
+        return "";
+    }
+    DebugLog::line("bank: adottata external '%s' -> %s (originale intatto)",
+                   info->fullPath.c_str(), dest.c_str());
+    if (allMode_) refreshAll();
+    else refresh();
+    return dest;
 }
 
 std::string BankManager::pathFor(const std::string& name) const {

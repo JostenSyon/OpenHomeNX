@@ -566,10 +566,20 @@ void UI::openSelectedBank() {
 
     if (isDualBankMode() && bankSelTarget_ == Panel::Game) {
         leftBankPath_ = bankManager_.loadBank(name, bankLeft_);
+        if (leftBankPath_.empty()) {
+            showMessageAndWait(i18n::get(StrKey::BankOpenFailed),
+                               i18n::get(StrKey::BankOpenFailedBody));
+            return;
+        }
         bankLeft_.setGameType(banks[bankSelCursor_].game);
         leftBankName_ = name;
     } else {
         activeBankPath_ = bankManager_.loadBank(name, bank_);
+        if (activeBankPath_.empty()) {
+            showMessageAndWait(i18n::get(StrKey::BankOpenFailed),
+                               i18n::get(StrKey::BankOpenFailedBody));
+            return;
+        }
         bank_.setGameType(banks[bankSelCursor_].game);
         activeBankName_ = name;
     }
@@ -635,8 +645,8 @@ void UI::drawDeleteConfirmPopup() {
                      popX + POP_W / 2, popY + 50, T().text, font_);
     drawTextCentered(i18n::get(StrKey::CannotUndo),
                      popX + POP_W / 2, popY + 85, T().red, fontSmall_);
-    drawTextCentered(i18n::get(StrKey::AConfirmBCancel),
-                     popX + POP_W / 2, popY + POP_H - 25, T().textDim, fontSmall_);
+    drawHintLineCentered(i18n::get(StrKey::AConfirmBCancel),
+                     popX + POP_W / 2, popY + POP_H - 25, T().textDim);
 }
 
 void UI::handleDeleteConfirmEvent(const SDL_Event& event) {
@@ -649,6 +659,16 @@ void UI::handleDeleteConfirmEvent(const SDL_Event& event) {
         if (name == activeBankName_ || (isDualBankMode() && name == leftBankName_)) {
             showDeleteConfirm_ = false;
             showMessageAndWait(i18n::get(StrKey::CannotDelete), i18n::get(StrKey::BankCurrentlyLoaded));
+            return;
+        }
+        // Banche external in sola lettura: il file appartiene a un'altra app,
+        // non spostarlo mai nel nostro trash (deleteBank rifiuta comunque, ma
+        // con messaggio esplicito qui invece di un no-op muto). In modalita'
+        // scrivibile si procede (il file finisce nel nostro trash).
+        if (!Settings::extBankWrite() && banks[bankSelCursor_].external) {
+            showDeleteConfirm_ = false;
+            showMessageAndWait(i18n::get(StrKey::BankExternalTitle),
+                               i18n::get(StrKey::BankExternalBody));
             return;
         }
         // Same split-view rule as openSelectedBank: no fullscreen flash when
@@ -861,6 +881,31 @@ void UI::commitTextInput(const std::string& text) {
                     bankSelCursor_ = i;
                     break;
                 }
+            }
+        } else {
+            // Rifiuto (nome duplicato, o banca external di un'altra app).
+            // Per le external: adotta-con-rinomina (copia nella nostra
+            // banks/ col nuovo nome, originale intatto) invece del no-op.
+            std::string oldPath = bankManager_.pathFor(renamingBankName_);
+            bool isExt = !Settings::extBankWrite() && !oldPath.empty() && bankManager_.isExternalPath(oldPath);
+            bool askedAdopt = false;
+            std::string adoptedPath;
+            if (isExt && (askedAdopt = showConfirmDialog(i18n::get(StrKey::BankExternalTitle),
+                                                         i18n::get(StrKey::BankAdoptBody))))
+                adoptedPath = bankManager_.adoptExternalPath(oldPath, text);
+            if (!adoptedPath.empty()) {
+                const auto& banks = bankManager_.list();
+                for (int i = 0; i < (int)banks.size(); i++) {
+                    if (banks[i].fullPath == adoptedPath) {
+                        bankSelCursor_ = i;
+                        break;
+                    }
+                }
+            } else if (!isExt || askedAdopt) {
+                // Fallimento vero (non external, o adopt accettata ma fallita).
+                // B al dialogo = resta dov'e' in silenzio, mai spam.
+                showMessageAndWait(i18n::get(StrKey::BankExternalTitle),
+                                   i18n::get(StrKey::BankExternalBody));
             }
         }
     } else if (textInputPurpose_ == TextInputPurpose::RenameBoxName) {

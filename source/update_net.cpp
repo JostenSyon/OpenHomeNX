@@ -23,7 +23,10 @@
 
 namespace {
 
-bool g_netReady = false;
+// Scritto dal worker (runWithConnecting) e letto dal main: atomico, mai
+// bool liscio (data race reale: updateNetEnsureReady sul worker,
+// updateNetAvailable/download sul main).
+std::atomic<bool> g_netReady{false};
 bool g_nifmReady = false; // vedi updateNetEnsureNifm()
 std::mutex g_nifmMutex; // vedi updateNetNifmMutex() in update_net.h
 

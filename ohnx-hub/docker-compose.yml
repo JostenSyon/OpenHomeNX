@@ -13,3 +13,7 @@ services:
     #   OHNX_PASSWORD: cambiami
     #   OHNX_HUB_IP: 192.168.1.50
     #   OHNX_HUB_NAME: rpi5   # nome mostrato nell'app (default: hostname)
+    # Per servire anche gli update (.nro/zip in /dist):
+    # command: ["/data", "--dist", "/dist"]
+    # volumes:
+    #   - ./dist:/dist:ro

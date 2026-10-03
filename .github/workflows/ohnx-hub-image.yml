@@ -11,6 +11,9 @@ permissions:
 
 jobs:
   image:
+    # Solo repo originale: su fork un push di tag v* fallirebbe il push
+    # su ghcr.io/jostensyon per mancanza permessi sul namespace altrui.
+    if: github.repository == 'JostenSyon/OpenHomeNX'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,6 +29,8 @@ jobs:
           context: ohnx-hub
           platforms: linux/amd64,linux/arm64
           push: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           tags: |
             ghcr.io/jostensyon/ohnx-hub:latest
             ghcr.io/jostensyon/ohnx-hub:${{ github.ref_name }}

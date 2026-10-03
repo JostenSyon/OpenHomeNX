@@ -1534,6 +1534,87 @@ void remoteSyncAutoBootMain(void*) {
                 DebugLog::line("remote sync: autoboot, %s in conflitto, salto", tag);
             }
             std::remove(rtmp.c_str());
+
+            // Ombre: altre copie locali dello stesso gruppo (es. save ROM +
+            // save nativo Switch). Di default si sincronizzano ANCHE loro,
+            // non solo il primario: altrimenti restano indietro per sempre e
+            // il picker segnala "1 da sincronizzare" all'infinito (visto dal
+            // vivo su FRLG). Stesse regole del primario, una copia alla
+            // volta; il remoto si riscarica fresco per ombra (il primario
+            // potrebbe averlo appena cambiato).
+            int shadowIdx = 0;
+            for (const auto& lg : s_autoLocal) {
+                if (lg.filePath == localPath) continue;
+                if (!sameSaveGroup(lg.type, c.type)) continue;
+                const char* stag = gameInfo(lg.type).gameTag;
+                bool shNative = lg.filePath.rfind("save:/", 0) == 0 || lg.sourceTag == "Switch";
+                if (!autoFileReadable(lg.filePath)) {
+                    DebugLog::line("remote sync: autoboot, %s (copia) non leggibile, salto", stag);
+                    continue;
+                }
+                if (syncSameSha(lg.filePath, c.remoteSaveSha)) {
+                    DebugLog::line("remote sync: autoboot, %s (copia) sha identico, skip", stag);
+                    continue;
+                }
+                std::string srtmp = tmpBase + tag + "_sh" + std::to_string(shadowIdx++) + ".tmp";
+                std::string sderr;
+                if (!remoteSyncDownload(host, token, c.remoteSavePath, srtmp, sderr)) {
+                    problem = true;
+                    problemMsg = std::string(stag) + " (copia): controllo fallito";
+                    DebugLog::line("remote sync: autoboot, download controllo (copia) fallito %s", stag);
+                    continue;
+                }
+                SaveFingerprint slf = syncFingerprintFile(lg.filePath, lg.type);
+                SaveFingerprint srf = syncFingerprintFile(srtmp, lg.type);
+                FpVerdict sv = syncCompareFp(slf, srf);
+                DebugLog::line("remote sync: autoboot, %s (copia) OT=%s/%s PT=%ld/%ld dex=%d/%d => %s",
+                               stag, slf.ot.c_str(), srf.ot.c_str(), slf.playSeconds, srf.playSeconds,
+                               slf.dexCaught, srf.dexCaught, syncFpVerdictName(sv));
+                if (sv == FpVerdict::Equal) {
+                    std::remove(srtmp.c_str());
+                    continue;
+                } else if (sv == FpVerdict::LocalNewer) {
+                    std::string suerr;
+                    if (remoteSyncUpload(host, token, lg.filePath, c.remoteSavePath, suerr)) {
+                        up++;
+                        DebugLog::line("remote sync: autoboot, aggiornato %s (copia)", stag);
+                    } else {
+                        problem = true;
+                        problemMsg = std::string(stag) + " (copia): invio fallito";
+                        DebugLog::line("remote sync: autoboot, invio (copia) fallito %s", stag);
+                    }
+                } else if (sv == FpVerdict::RemoteNewer) {
+                    if (shNative) {
+                        // Come il primario nativo: tmp dedicato + scrittura
+                        // differita al main (mount/commit non sicuri qui).
+                        std::string ntvTmp = tmpBase + tag + "_sh" + std::to_string(shadowIdx) + "_native.tmp";
+                        std::string nderr;
+                        if (remoteSyncDownload(host, token, c.remoteSavePath, ntvTmp, nderr)) {
+                            down++;
+                            s_autoPendingNative.push_back({lg.type, ntvTmp});
+                            DebugLog::line("remote sync: autoboot, ricevuto %s (copia) per scrittura nativa differita", stag);
+                        } else {
+                            problem = true;
+                            problemMsg = std::string(stag) + " (copia): ricezione fallita";
+                        }
+                    } else {
+                        std::string sderr2;
+                        if (remoteSyncDownload(host, token, c.remoteSavePath, lg.filePath, sderr2)) {
+                            down++;
+                            DebugLog::line("remote sync: autoboot, aggiornato locale %s (copia)", stag);
+                        } else {
+                            problem = true;
+                            problemMsg = std::string(stag) + " (copia): ricezione fallita";
+                            DebugLog::line("remote sync: autoboot, ricezione (copia) fallita %s", stag);
+                        }
+                    }
+                } else {
+                    problem = true;
+                    problemMsg = std::string(stag) + " (copia): giocatori diversi, risolvi a mano";
+                    DebugLog::line("remote sync: autoboot, %s (copia) in conflitto, salto", stag);
+                }
+                std::remove(srtmp.c_str());
+            }
         }
     }
     s_autoUp.store(up, std::memory_order_release);

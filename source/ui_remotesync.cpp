@@ -46,7 +46,7 @@ bool UI::remoteSyncEnsureLogin(const std::string& title, std::string& host,
     //    caso comune -- zero attesa di scansione. Se il token è ancora valido
     //    (JWT 2h) lo riusiamo senza rifare login.
     if (!host.empty()) {
-      runWithConnecting([&]() {
+      if (!runWithConnecting([&]() {
         if (remoteSyncGetCachedToken(host, token)) {
             ok = true;
             DebugLog::line("remote sync: token cached riusato per %s (no login)", host.c_str());
@@ -68,7 +68,11 @@ bool UI::remoteSyncEnsureLogin(const std::string& title, std::string& host,
                 ok = false;
             }
         }
-      });
+      })) {
+        // Annullato con B: non cadere nella scansione, esci subito.
+        showMessageAndWait(title, i18n::get(StrKey::DevSyncCancelled));
+        return false;
+      }
     }
 
     // 2) Host sconosciuto o non risponde piu' (es. IP cambiato via DHCP):
@@ -241,7 +245,11 @@ void UI::drawBulkProgress(const std::string& headline, int mode,
     if (!renderer_) return;
     const SDL_Color COL_OK = {46, 160, 96, 255}, COL_WARN = {214, 128, 30, 255};
     const SDL_Color COL_WHITE = {255, 255, 255, 255};
+#ifdef OH_LINUX
+    const int POP_W = 560, POP_H = 340, ROW_H = 32, VIS = 6;
+#else
     const int POP_W = 640, POP_H = 420, ROW_H = 44, VIS = 6;
+#endif
     int popX = (SCREEN_W - POP_W) / 2;
     int popY = (SCREEN_H - POP_H) / 2;
     float spin = -(float)((SDL_GetTicks() / 4) % 360);
@@ -283,26 +291,22 @@ void UI::drawBulkProgress(const std::string& headline, int mode,
     SDL_RenderPresent(renderer_);
 }
 
-void UI::runWithConnecting(const std::function<void()>& fn) {
-    std::string head = i18n::get(StrKey::SyncStateConnecting);
-    std::vector<std::string> noLabels;
-    std::vector<int> noStates;
-    drawBulkProgress(head, 0, noLabels, noStates, 0); // feedback immediato al click
+bool UI::runWithConnecting(const std::function<void()>& fn) {
+    // Modale condiviso cancellabile (B): le chiamate singole (login, probe,
+    // candidates) hanno timeout curl di 4-8s e prima tenevano la UI inchiodata
+    // senza via d'uscita. Il cancel e' cooperativo al ritorno della chiamata
+    // (curl non si interrompe a meta'): il chiamante scarta il risultato.
     BackgroundJob job;
     if (!job.start([&](BackgroundJob&) { fn(); })) {
         fn();
-        return;
+        return true;
     }
-    while (!job.done()) {
-        drawBulkProgress(head, 0, noLabels, noStates, 0);
-        SDL_Event ev;
-        while (SDL_PollEvent(&ev)) {
-            if (ev.type == SDL_QUIT) SDL_PushEvent(&ev);
-        }
-        SDL_Delay(16);
-    }
-    job.join();
+    bool cancel = false;
+    pumpJobCancel(job, cancel, i18n::get(StrKey::SyncStateConnecting));
+    if (cancel)
+        DebugLog::line("remote sync: operazione rete annullata (B), risultato scartato");
     markDirty();
+    return !cancel;
 }
 
 std::string UI::resolveNativeSaveTmp(GameType gtype, const std::string& dst) {
@@ -331,32 +335,51 @@ std::string UI::resolveNativeSaveTmp(GameType gtype, const std::string& dst) {
     return ok ? dst : "";
 }
 
-// Picker dei giochi sincronizzabili. Mentre e' aperto un worker confronta ogni
-// riga con l'hub (sha gratis, poi fingerprint dei soli save diversi) e la
-// lista mostra lo stato: spunta = identico, freccia = verra' inviato/ricevuto,
-// rosso = conflitto. Ritorna l'indice scelto, candidates.size() per
-// "Sincronizza tutto", -1 se annullato.
+// Picker dei giochi sincronizzabili. UNA RIGA PER COPIA (primaria + ombre
+// dello stesso gruppo, ognuna col suo stato e tag [SW]/[ROM]): la vecchia
+// riga aggregata per gioco mostrava il peggiore e nascondeva quale copia
+// fosse pending ("1 da sincronizzare" perenne). Un worker confronta ogni
+// riga con l'hub (sha gratis, poi fingerprint dei soli save diversi).
+// Ritorna l'indice in outRows, outRows.size() per "Sincronizza tutto",
+// -1 se annullato.
 int UI::pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates,
                            const std::string& host, const std::string& token,
                            const std::vector<ImportedGame>& localGames,
-                           const std::string& tmpDir) {
+                           const std::string& tmpDir,
+                           std::vector<SyncPickRow>& outRows) {
     if (!renderer_ || candidates.empty()) return -1;
     markDirty();
     int sel = 0;
     const int n = (int)candidates.size();
-    int rows = n + 1; // riga 0 = "Sincronizza tutto" (nascosta se e' tutto a posto)
+    int rows = 1; // ricalcolato sotto: riga 0 = "Sincronizza tutto" (nascosta se e' tutto a posto)
     bool hasBulk = true;
     int result = -2;
 
     // Copie locali per riga (primaria + ombre dello stesso gruppo). I save
     // nativi Switch si risolvono QUI sul main (mount mai dal worker).
+    // outRows porta gli ORIGINALI (i tmp nativi muoiono a fine picker):
+    // il flusso singolo ri-risolve da solo.
     std::vector<std::vector<LocalCopy>> locals((size_t)n);
     std::vector<std::string> nativeTmps;
+    outRows.clear();
+    auto isNativePath = [](const std::string& p, const std::string& tag) {
+        return p.rfind("save:/", 0) == 0 || tag == "Switch";
+    };
     for (int i = 0; i < n; i++) {
         const SyncCandidate& c = candidates[(size_t)i];
-        if (!c.hasLocal) continue;
+        if (!c.hasLocal) {
+            // Solo remoto: riga stub senza copia (download nel flusso).
+            // copyIdx 0 come la primaria (il chiamante distingue da hasLocal).
+            SyncPickRow r;
+            r.candIdx = i;
+            r.copyIdx = 0;
+            r.type = c.type;
+            outRows.push_back(r);
+            locals[(size_t)i].push_back({c.type, ""});
+            continue;
+        }
         int k = 0;
-        auto add = [&](GameType t, const std::string& p) {
+        auto add = [&](GameType t, const std::string& p, const std::string& tag) {
             std::string path = p;
             if (p.rfind("save:/", 0) == 0) {
                 path = resolveNativeSaveTmp(
@@ -365,60 +388,96 @@ int UI::pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates,
             }
             k++;
             locals[(size_t)i].push_back({t, path});
+            if (path.empty() && (int)locals[(size_t)i].size() > 1) return; // ombra illeggibile: niente riga
+            SyncPickRow r;
+            r.candIdx = i;
+            // copyIdx denso per candidato (0 = primaria): conta le righe gia'
+            // spinte per i — stessa regola qui e in rowOf sotto.
+            int copy = 0;
+            for (const auto& e : outRows)
+                if (e.candIdx == i) copy++;
+            r.copyIdx = copy;
+            r.type = t;
+            r.localPath = p;
+            r.isNative = isNativePath(p, tag);
+            outRows.push_back(r);
         };
-        add(c.type, c.localPath);
+        add(c.type, c.localPath, c.localIsNativeSwitch ? "Switch" : "");
         for (const auto& lg : localGames) {
             if (lg.filePath.empty() || lg.filePath == c.localPath) continue;
             if (!sameSaveGroup(lg.type, c.type)) continue;
-            add(lg.type, lg.filePath);
+            add(lg.type, lg.filePath, lg.sourceTag);
+        }
+    }
+    const int nRows = (int)outRows.size();
+
+    // Riga piatta per (candidato, copia): rowOf[i][k] = indice in outRows/st,
+    // -1 se la copia non ha riga (ombra illeggibile). Stessa regola di add():
+    // la primaria (k=0) ha sempre riga, le ombre solo se leggibili — quindi
+    // l'n-esima copia usabile ha copyIdx n.
+    std::vector<std::vector<int>> rowOf((size_t)n);
+    for (int i = 0; i < n; i++) {
+        rowOf[(size_t)i].assign(locals[(size_t)i].size(), -1);
+        int copy = 0;
+        for (size_t k = 0; k < locals[(size_t)i].size(); k++) {
+            if (k > 0 && locals[(size_t)i][k].path.empty()) continue;
+            for (int r = 0; r < nRows; r++) {
+                if (outRows[(size_t)r].candIdx == i && outRows[(size_t)r].copyIdx == copy) {
+                    rowOf[(size_t)i][k] = r;
+                    break;
+                }
+            }
+            copy++;
         }
     }
 
-    std::unique_ptr<std::atomic<int>[]> st(new std::atomic<int>[(size_t)n]);
-    for (int i = 0; i < n; i++) st[(size_t)i].store(RS_PENDING);
+    std::unique_ptr<std::atomic<int>[]> st(new std::atomic<int>[(size_t)nRows]);
+    for (int i = 0; i < nRows; i++) st[(size_t)i].store(RS_PENDING);
     BackgroundJob job;
     auto work = [&](BackgroundJob& j) {
         for (int i = 0; i < n; i++) {
             if (j.cancelled()) break;
             const SyncCandidate& c = candidates[(size_t)i];
             const auto& lc = locals[(size_t)i];
-            int r = RS_EQUAL;
+            auto setRow = [&](size_t k, int v) {
+                int r = (k < rowOf[(size_t)i].size()) ? rowOf[(size_t)i][k] : -1;
+                if (r >= 0) st[(size_t)r].store(v, std::memory_order_release);
+            };
             if (!c.hasLocal && !c.hasRemoteSave) {
-                r = RS_SKIP;
+                setRow(0, RS_SKIP);
             } else if (c.hasLocal && !c.hasRemoteSave) {
-                r = (lc.empty() || lc[0].path.empty()) ? RS_ERROR : RS_ONLY_LOCAL;
+                setRow(0, (lc.empty() || lc[0].path.empty()) ? RS_ERROR : RS_ONLY_LOCAL);
             } else if (!c.hasLocal && c.hasRemoteSave) {
-                r = RS_ONLY_REMOTE;
+                setRow(0, RS_ONLY_REMOTE);
             } else if (lc.empty() || lc[0].path.empty()) {
-                r = RS_ERROR;
+                setRow(0, RS_ERROR);
             } else {
                 std::string rtmp = tmpDir + "pick_remote_" + std::to_string(i) + ".tmp";
                 bool haveRemote = false;
                 SaveFingerprint rf;
-                for (size_t k = 0; k < lc.size() && r != RS_ERROR; k++) {
-                    if (lc[k].path.empty()) continue;
+                for (size_t k = 0; k < lc.size(); k++) {
+                    if (j.cancelled()) break;
+                    if (lc[k].path.empty()) { setRow(k, RS_SKIP); continue; }
                     if (k > 0) {
                         FILE* f = std::fopen(lc[k].path.c_str(), "rb");
-                        if (!f) continue;
+                        if (!f) { setRow(k, RS_SKIP); continue; }
                         std::fclose(f);
                     }
-                    if (syncSameSha(lc[k].path, c.remoteSaveSha)) continue;
+                    if (syncSameSha(lc[k].path, c.remoteSaveSha)) { setRow(k, RS_EQUAL); continue; }
                     if (!haveRemote) {
                         std::string derr;
                         if (!remoteSyncDownload(host, token, c.remoteSavePath, rtmp, derr)) {
-                            r = RS_ERROR;
+                            for (size_t q = k; q < lc.size(); q++) setRow(q, RS_ERROR);
                             break;
                         }
                         rf = syncFingerprintFile(rtmp, c.type);
                         haveRemote = true;
                     }
                     SaveFingerprint lf = syncFingerprintFile(lc[k].path, lc[k].type);
-                    int kr = rowFromVerdict(syncCompareFp(lf, rf));
-                    if (rowSeverity(kr) > rowSeverity(r)) r = kr;
+                    setRow(k, rowFromVerdict(syncCompareFp(lf, rf)));
                 }
                 if (haveRemote) std::remove(rtmp.c_str());
             }
-            st[(size_t)i].store(r, std::memory_order_release);
         }
     };
     if (!job.start(work)) work(job);
@@ -427,27 +486,31 @@ int UI::pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates,
     const SDL_Color COL_WARN = {214, 128, 30, 255};
     const SDL_Color COL_BAD = {200, 60, 60, 255};
     const SDL_Color COL_WHITE = {255, 255, 255, 255};
+#ifdef OH_LINUX
+    const int POP_W = 560, POP_H = 340, ROW_H = 32, VIS = 6;
+#else
     const int POP_W = 640, POP_H = 420, ROW_H = 44, VIS = 6;
+#endif
     int popX = (SCREEN_W - POP_W) / 2;
     int popY = (SCREEN_H - POP_H) / 2;
     uint32_t lastStickMs = 0;
     while (result == -2) {
         int nDone = 0, nSync = 0, nConf = 0, nErr = 0;
-        for (int i = 0; i < n; i++) {
-            int s = st[(size_t)i].load(std::memory_order_acquire);
+        for (int r = 0; r < nRows; r++) {
+            int s = st[(size_t)r].load(std::memory_order_acquire);
             if (s != RS_PENDING) nDone++;
             if (rowNeedsSync(s)) nSync++;
             else if (s == RS_CONFLICT) nConf++;
             else if (s == RS_ERROR) nErr++;
         }
-        bool allDone = (nDone == n);
+        bool allDone = (nDone == nRows);
         if (allDone) syncDockState_ = nConf > 0 ? 3 : ((nSync + nErr) > 0 ? 2 : 1);
         {
             // Tutto a posto: la riga "Sincronizza" non serve, la striscia verde basta.
             bool wantBulk = !(allDone && nSync + nConf + nErr == 0);
             if (hasBulk && !wantBulk && sel > 0) sel--; // resta sullo stesso gioco
             hasBulk = wantBulk;
-            rows = n + (hasBulk ? 1 : 0);
+            rows = nRows + (hasBulk ? 1 : 0);
             if (sel >= rows) sel = rows - 1;
         }
         const int off = hasBulk ? 1 : 0;
@@ -460,7 +523,7 @@ int UI::pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates,
                 else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_DOWN)
                     sel = (sel + 1) % rows;
                 else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_B) // Switch A = conferma
-                    result = (hasBulk && sel == 0) ? n : sel - off;
+                    result = (hasBulk && sel == 0) ? nRows : sel - off;
                 else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_A) // Switch B = annulla
                     result = -1;
             } else if (event.type == SDL_CONTROLLERAXISMOTION) {
@@ -491,7 +554,7 @@ int UI::pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates,
             SDL_Color bg = T().menuHighlight;
             SDL_Color fg = T().text;
             if (!allDone) {
-                std::snprintf(msg, sizeof(msg), i18n::get(StrKey::SyncStateChecking).c_str(), nDone, n);
+                std::snprintf(msg, sizeof(msg), i18n::get(StrKey::SyncStateChecking).c_str(), nDone, nRows);
             } else if (nConf > 0) {
                 std::snprintf(msg, sizeof(msg), i18n::get(StrKey::SyncStateConflict).c_str(), nConf);
                 bg = COL_BAD; fg = COL_WHITE;
@@ -544,11 +607,17 @@ int UI::pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates,
                 drawText(lbl, popX + 28, rowY + 10, T().text, font_);
                 continue;
             }
-            const auto& c = candidates[(size_t)(idx - off)];
-            const GameInfo& gi = gameInfo(c.type);
+            const SyncPickRow& pr = outRows[(size_t)(idx - off)];
+            const SyncCandidate& c = candidates[(size_t)pr.candIdx];
+            const GameInfo& gi = gameInfo(pr.type);
+            // Riga = una copia: nome del SUO gioco (Rosso Fuoco vs Verde
+            // Foglia separati) + tag lato + " (copia)" se omonima.
             std::string label = gi.displayName;
-            bool isSwitchLocal = c.hasLocal && c.localPath.rfind("save:/", 0) == 0;
-            label += isSwitchLocal ? " [SW]" : (c.hasLocal ? " [ROM]" : " [R36S]");
+            label += pr.isNative ? " [SW]" : (pr.copyIdx >= 0 && !pr.localPath.empty() ? " [ROM]" : " [R36S]");
+            if (pr.copyIdx > 0) {
+                const GameInfo& prim = gameInfo(candidates[(size_t)pr.candIdx].type);
+                if (gi.displayName == prim.displayName) label += " (copia)";
+            }
             drawText(label, popX + 28, rowY + 10, rs == RS_EQUAL ? T().textDim : T().text, font_);
 
             drawSyncRowGlyph(rs, popX + POP_W - 44, rowY + (ROW_H - 6) / 2, spin);
@@ -936,32 +1005,13 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
         return ".srm";
     };
     // Risolve un marker save:/ in tmp reale (copia del blocco in testRow).
-    // Suffix per tmp unici (primario + ombre dello stesso gioco).
+    // Suffix per tmp unici (primario + ombre dello stesso gioco). Delega a
+    // resolveNativeSaveTmp (stessa sequenza mount->copia->unmount), qui solo
+    // path bulk + log dedicato.
     auto resolveSwitch = [&](GameType gtype, const std::string& tag, const std::string& suffix) -> std::string {
-        int profileIdx = -1;
-        if (selectedProfile_ >= 0 && account_.hasSaveData(selectedProfile_, gtype))
-            profileIdx = selectedProfile_;
-        else {
-            for (int p = 0; p < account_.profileCount(); p++)
-                if (account_.hasSaveData(p, gtype)) { profileIdx = p; break; }
-        }
-        if (profileIdx < 0) return "";
-        std::string mnt = account_.mountSave(profileIdx, gtype);
-        if (mnt.empty()) return "";
-        std::string dst = tmpDir + tag + "_bulk_switch" + suffix + ".tmp";
-        {
-            std::ifstream in(mnt + saveFileNameOf(gtype), std::ios::binary);
-            if (in.is_open()) {
-                std::ofstream out(dst, std::ios::binary | std::ios::trunc);
-                if (out.is_open()) {
-                    out << in.rdbuf();
-                    if (!out.good()) dst.clear();
-                } else dst.clear();
-            } else dst.clear();
-        }
-        account_.unmountSave();
-        if (dst.empty()) return "";
-        DebugLog::line("remote sync: bulk, save Switch %s in tmp", tag.c_str());
+        std::string dst = resolveNativeSaveTmp(gtype, tmpDir + tag + "_bulk_switch" + suffix + ".tmp");
+        if (!dst.empty())
+            DebugLog::line("remote sync: bulk, save Switch %s in tmp", tag.c_str());
         return dst;
     };
 
@@ -973,8 +1023,10 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
     std::vector<int> pStates;
     std::string pHead;
     int pMode = 0, pFocus = 0;
-    bool netCancel = false;
     auto drawProg = [&]() { drawBulkProgress(pHead, pMode, pLabels, pStates, pFocus); };
+    // Esecuzione NON cancellabile a meta' per scelta (un mezzo giro di invii
+    // sarebbe peggio di un giro completo): niente ascolto B qui dentro, il
+    // piano sopra si interrompe col suo sondaggio dedicato.
     auto netCall = [&](const std::function<bool()>& fn) -> bool {
         bool ok = false;
         BackgroundJob nj;
@@ -983,9 +1035,7 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
             drawProg();
             SDL_Event ev;
             while (SDL_PollEvent(&ev)) {
-                if (ev.type == SDL_QUIT) netCancel = true;
-                if (ev.type == SDL_CONTROLLERBUTTONDOWN &&
-                    ev.cbutton.button == SDL_CONTROLLER_BUTTON_A) netCancel = true;
+                if (ev.type == SDL_QUIT) SDL_PushEvent(&ev); // non mangiarla
             }
             SDL_Delay(16);
         }
@@ -1012,11 +1062,11 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
         pFocus = ci;
         {
             char hb[96];
-            std::snprintf(hb, sizeof(hb), i18n::get(StrKey::SyncStateChecking).c_str(), ci, (int)candidates.size());
+            std::snprintf(hb, sizeof(hb), i18n::get(StrKey::SyncStateChecking).c_str(), ci + 1, (int)candidates.size());
             pHead = hb;
         }
         drawProg();
-        if (netCancel || bulkCancelPressed()) {
+        if (bulkCancelPressed()) {
             DebugLog::line("remote sync: bulk, piano interrotto (B)");
             planAborted = true;
             break;
@@ -1309,6 +1359,15 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
                         if (account_.hasSaveData(p, it.c.type)) { profileIdx = p; break; }
                 }
                 if (profileIdx >= 0) mnt = account_.mountSave(profileIdx, it.c.type);
+                if (mnt.empty() && profileIdx >= 0) {
+                    // Mount transiente occupato (un mount precedente non ancora
+                    // rilasciato dal sistema): un tentativo dopo unmount
+                    // esplicito, poi si dichiara fallito con motivo.
+                    account_.unmountSave();
+                    mnt = account_.mountSave(profileIdx, it.c.type);
+                    if (!mnt.empty())
+                        DebugLog::line("remote sync: bulk, mount nativo %s ok al retry", tag);
+                }
                 if (!mnt.empty()) {
                     std::ifstream in(it.remoteTmp, std::ios::binary);
                     bool okCopy = false;
@@ -1320,11 +1379,17 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
                             okCopy = out.good();
                         }
                     }
+                    // Commit obbligatorio su Horizon: senza, la scrittura resta
+                    // in cache e il prossimo mount rilegge i dati vecchi (era
+                    // contato come ricevuto lo stesso — finto successo).
+                    bool okCommit = okCopy && account_.commitSave();
+                    if (okCopy && !okCommit)
+                        DebugLog::line("remote sync: bulk, commitSave FALLITO %s", tag);
                     account_.unmountSave();
-                    if (okCopy) received++;
+                    if (okCopy && okCommit) received++;
                     else failed++;
                     DebugLog::line("remote sync: bulk, ricevuto nativo %s (%s)", tag,
-                                   okCopy ? "OK" : "FALLITO");
+                                   (okCopy && okCommit) ? "OK" : "FALLITO");
                 } else {
                     failed++;
                     DebugLog::line("remote sync: bulk, mount nativo fallito %s", tag);
@@ -1334,10 +1399,11 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
     }
     }
     cleanTmps();
-    if (failed == 0 && (sent + received) > 0) {
-        // Fine lavoro visibile: striscia verde per un attimo.
-        pMode = 2;
-        pHead = i18n::get(StrKey::SyncStateOk);
+    // Striscia finale: verde se tutto ok, arancione (mode 3) se qualcosa e'
+    // fallito — prima mode 3 esisteva nel draw ma nessuno lo impostava mai.
+    auto flashStrip = [&](int mode, const std::string& head) {
+        pMode = mode;
+        pHead = head;
         pFocus = std::max(0, progTotal - 1);
         uint32_t t0 = SDL_GetTicks();
         while (SDL_GetTicks() - t0 < 900) {
@@ -1346,6 +1412,12 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
             while (SDL_PollEvent(&ev)) {}
             SDL_Delay(16);
         }
+    };
+    if (failed == 0 && (sent + received) > 0) {
+        // Fine lavoro visibile: striscia verde per un attimo.
+        flashStrip(2, i18n::get(StrKey::SyncStateOk));
+    } else if (failed > 0) {
+        flashStrip(3, i18n::get(StrKey::SyncStatePartial));
     }
     if (received > 0) { rescanImportedGames(); galInvalidateAll(); markDirty(); }
     syncProblem_ = (failed > 0); // latch icona warn (via solo su flusso pulito)
@@ -1444,7 +1516,7 @@ bool UI::writeNativeSwitchSave(const std::string& srcFile, GameType gtype) {
 void UI::remoteSyncTestRow() {
     std::string title = i18n::get(StrKey::DevSyncTitle);
     bool netReady = false;
-    runWithConnecting([&]() { netReady = updateNetEnsureReady(); });
+    if (!runWithConnecting([&]() { netReady = updateNetEnsureReady(); })) return;
     if (!netReady) {
         showMessageAndWait(title, i18n::get(StrKey::SendLogNetOff));
         return;
@@ -1475,7 +1547,8 @@ void UI::remoteSyncTestRow() {
 
     std::string buildErr;
     std::vector<SyncCandidate> candidates;
-    runWithConnecting([&]() { candidates = remoteSyncBuildCandidates(host, token, localGames, buildErr); });
+    if (!runWithConnecting([&]() { candidates = remoteSyncBuildCandidates(host, token, localGames, buildErr); }))
+        return;
     if (candidates.empty()) {
         showMessageAndWait(title, i18n::get(StrKey::DevSyncNoCandidates));
         DebugLog::line("remote sync: nessun candidato su %s", host.c_str());
@@ -1600,9 +1673,10 @@ void UI::remoteSyncTestRow() {
     const GameInfo* giPtr = nullptr;
     int action = -1;
     while (true) {
-        int pickedIdx = pickRemoteSyncGame(candidates, host, token, localGames, tmpDir);
+        std::vector<SyncPickRow> pickRows;
+        int pickedIdx = pickRemoteSyncGame(candidates, host, token, localGames, tmpDir, pickRows);
         if (pickedIdx < 0) return;
-        if (pickedIdx == (int)candidates.size()) {
+        if (pickedIdx == (int)pickRows.size()) {
             // Riga "Sincronizza tutto": bulk F3, poi torna alla lista.
             remoteSyncBulk(host, token, candidates, localGames, tmpDir, title);
             std::string refreshErr;
@@ -1610,7 +1684,18 @@ void UI::remoteSyncTestRow() {
             if (!refreshed.empty()) candidates = refreshed;
             continue;
         }
-        c = candidates[pickedIdx];
+        const SyncPickRow& pr = pickRows[(size_t)pickedIdx];
+        c = candidates[(size_t)pr.candIdx];
+        if (pr.copyIdx > 0) {
+            // Riga ombra: stesso candidato ma copia locale sua (il flusso
+            // singolo operava solo sulla primaria: da qui "nulla da
+            // sincronizzare" con l'ombra ancora pending).
+            c.localPath = pr.localPath;
+            c.type = pr.type;
+            c.localIsNativeSwitch = pr.isNative;
+            DebugLog::line("remote sync: riga ombra %s (%s)", gameInfo(pr.type).gameTag,
+                           pr.isNative ? "SW" : "ROM");
+        }
         giPtr = &gameInfo(c.type);
         action = pickRemoteSyncAction(c);
         if (action < 0) continue; // B nei bottoni -> torna al picker
@@ -2087,9 +2172,16 @@ void UI::remoteSyncTestRow() {
     // che svuotarla e forzare un'uscita non richiesta.
     if (didSomething) {
         std::string refreshErr;
-        std::vector<SyncCandidate> refreshed = remoteSyncBuildCandidates(host, token, localGames, refreshErr);
-        if (!refreshed.empty()) candidates = refreshed;
-        else DebugLog::line("remote sync: refresh candidati fallito dopo l'azione: %s", refreshErr.c_str());
+        std::vector<SyncCandidate> refreshed;
+        if (!runWithConnecting([&]() {
+                refreshed = remoteSyncBuildCandidates(host, token, localGames, refreshErr);
+            })) {
+            DebugLog::line("remote sync: refresh candidati annullato (B), tengo la lista precedente");
+        } else if (!refreshed.empty()) {
+            candidates = refreshed;
+        } else {
+            DebugLog::line("remote sync: refresh candidati fallito dopo l'azione: %s", refreshErr.c_str());
+        }
     }
     } // while(true) -- torna alla lista giochi, vedi commento sopra il picker
 }
@@ -2103,7 +2195,9 @@ void UI::remoteSyncTestRow() {
 
 void UI::openRemoteBox() {
     std::string title = i18n::get(StrKey::RemoteBoxTitle);
-    if (!updateNetEnsureReady()) {
+    bool netReady = false;
+    if (!runWithConnecting([&]() { netReady = updateNetEnsureReady(); })) return;
+    if (!netReady) {
         showMessageAndWait(title, i18n::get(StrKey::SendLogNetOff));
         return;
     }
@@ -2127,7 +2221,16 @@ void UI::openRemoteBox() {
 
     std::vector<ImportedGame> localGames = scanImportPaths(importPaths_, autoCheckUsb_);
     std::string buildErr;
-    std::vector<SyncCandidate> candidates = remoteSyncBuildCandidates(host, token, localGames, buildErr);
+    std::vector<SyncCandidate> candidates;
+    if (!runWithConnecting([&]() {
+            candidates = remoteSyncBuildCandidates(host, token, localGames, buildErr);
+        }))
+        return;
+    if (candidates.empty()) {
+        showMessageAndWait(title, i18n::get(StrKey::DevSyncNoCandidates));
+        DebugLog::line("remote sync: nessun candidato su %s", host.c_str());
+        return;
+    }
 
     // Cartella per i save remoti scaricati mentre il box e' aperto -- ripulita
     // (i singoli file) alla chiusura in closeRemoteBox().
@@ -2141,6 +2244,12 @@ void UI::openRemoteBox() {
         // partite esistenti, non ne crea di nuove da una sola ROM (per
         // quello c'e' "Invia" nel flusso Invia/Ricevi/Sincronizza).
         if (!c.hasRemoteSave) continue;
+        // B fra un download e l'altro (stesso sondaggio del piano bulk):
+        // su WiFi instabile ognuno puo' prendere 8s di timeout.
+        if (bulkCancelPressed()) {
+            DebugLog::line("box remoto: download interrotti (B), apro con %d save", (int)boxGames.size());
+            break;
+        }
         const GameInfo& gi = gameInfo(c.type);
         std::string tmpPath = tmpDir + gi.gameTag + "_box.tmp";
         std::string dlErr;

@@ -194,6 +194,17 @@ int main(int argc, char* argv[]) {
         struct stat pst;
         pendingUpdate = (stat((basePath + "OpenHomeNX.nro.new").c_str(), &pst) == 0);
     }
+    // Da quale immagine stiamo girando: solo il boot usa-e-getta dal .new puo'
+    // sovrascrivere il canonico. Se argv[0] e' il .nro normale, il finalize
+    // non deve MAI copiare (su SD la sovrascrittura riesce e corrompe
+    // l'eseguibile in uso -> crash): solo re-arm del nextLoad.
+    bool runningIsNew = false;
+    if (argc > 0 && argv[0]) {
+        std::string a0 = argv[0];
+        runningIsNew = a0.size() >= 8 && a0.compare(a0.size() - 8, 8, ".nro.new") == 0;
+        if (pendingUpdate)
+            DebugLog::line("boot: running=%s isNew=%d", a0.c_str(), (int)runningIsNew);
+    }
 
     UI ui;
     uint32_t bootT0 = SDL_GetTicks();
@@ -215,7 +226,7 @@ int main(int argc, char* argv[]) {
     // (l'hook puo' scattare da un thread di sistema in qualsiasi momento).
     appletHook(&s_exitHookCookie, onAppletExitRequest, nullptr);
 
-    if (pendingUpdate && ui.tryUpdateBounce(basePath)) {
+    if (pendingUpdate && ui.tryUpdateBounce(basePath, runningIsNew)) {
         ui.shutdown();
         ledExit();
         // Senza questo, l'hook OnExitRequest registrato sopra resta agganciato

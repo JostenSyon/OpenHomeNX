@@ -306,12 +306,24 @@ std::vector<int> UI::syncShownList() const {
 }
 
 int UI::sysEmuRow() const {
+#ifdef OH_LINUX
+    // Niente riga "Installa launcher" (forwarder Switch, senza senso qui):
+    // Emulatore sale a 1.
+    if (!mgbaPath_.empty()) return 1;
+    if (!emuAnim_.settled(1.0f)) return 1; // ghost in chiusura
+    return -1;
+#else
     if (!mgbaPath_.empty()) return 2;
     if (!emuAnim_.settled(1.0f)) return 2; // ghost in chiusura
     return -1;
+#endif
 }
 int UI::sysConfirmRow() const {
+#ifdef OH_LINUX
+    return sysEmuRow() >= 0 ? 2 : 1;
+#else
     return sysEmuRow() >= 0 ? 3 : 2;
+#endif
 }
 
 // Ordine visivo dei tab (Sincronizzazione prima di Sviluppatore,
@@ -337,15 +349,16 @@ int UI::settingsRowCount(int cat) const {
     switch (cat) {
         case 0: return 1; // Utente predefinito
         case 1: return (int)apShownList().size(); // vedi appearanceRowList: unica fonte di verita'
-        case 2: return sysConfirmRow() + 1; // Core + Launcher [+ Emulatore] + Conferma uscita
+        case 2: return sysConfirmRow() + 1; // Core [+ Launcher solo Switch] [+ Emulatore] + Conferma uscita
         case 3:
             // Cartelle, Scansiona, Max, Pulisci backup, Rinomina, Aggiorna e
             // Pulisci boxart, Mostra ROM [+ FRLG x3 solo Switch], Cerca
-            // altre banche locali (ultima riga su entrambe le piattaforme).
+            // altre banche locali + Banche esterne scrivibili (ultime due
+            // righe su entrambe le piattaforme, in quest'ordine).
 #ifdef OH_LINUX
-            return 9;
+            return 10;
 #else
-            return 12;
+            return 13;
 #endif
         case 4: {
             // Sorgente/edit custom solo con debug: l'utente normale resta su GitHub.
@@ -434,7 +447,12 @@ std::string UI::settingsRowLabel(int cat, int row) const {
     }
     if (cat == 2) {
         if (row == 0) return i18n::get(StrKey::SetCore);
+#ifdef OH_LINUX
+        // Su Linux niente "Installa launcher" (forwarder solo Switch):
+        // la riga 1 e' gia' l'emulatore (vedi sysEmuRow).
+#else
         if (row == 1) return i18n::get(StrKey::SetInstallLauncher);
+#endif
         if (row == sysConfirmRow()) return i18n::get(StrKey::SetConfirmExit);
         return i18n::get(StrKey::SetDefaultEmulator);
     }
@@ -449,11 +467,13 @@ std::string UI::settingsRowLabel(int cat, int row) const {
         if (row == 7) return i18n::get(StrKey::ShowRomsNoSaveTitle);
 #ifdef OH_LINUX
         if (row == 8) return i18n::get(StrKey::SearchOtherBanksTitle);
+        if (row == 9) return i18n::get(StrKey::ExtBanksWriteTitle);
 #else
         if (row == 8) return i18n::get(StrKey::ShowFrlgRomsTitle);
         if (row == 9) return i18n::get(StrKey::SyncFrlgTitle);
         if (row == 10) return i18n::get(StrKey::AutoSyncFrlgTitle);
         if (row == 11) return i18n::get(StrKey::SearchOtherBanksTitle);
+        if (row == 12) return i18n::get(StrKey::ExtBanksWriteTitle);
 #endif
         return i18n::get(StrKey::SearchOtherBanksTitle); // irraggiungibile, difensivo
     }
@@ -528,7 +548,9 @@ std::string UI::settingsRowValue(int cat, int row) {
     if (cat == 2) {
         if (row == 0)
             return useOpenHome() ? i18n::get(StrKey::SetCoreOh) : i18n::get(StrKey::SetCorePk);
+#ifndef OH_LINUX
         if (row == 1) return ""; // riga azione, come "Scansiona": niente valore a destra
+#endif
         if (row == sysConfirmRow())
             return Settings::confirmExit() ? i18n::get(StrKey::SetOn) : i18n::get(StrKey::SetOff);
 #ifdef OH_LINUX
@@ -556,11 +578,13 @@ std::string UI::settingsRowValue(int cat, int row) {
         if (row == 7) return Settings::showRomsWithoutSave() ? i18n::get(StrKey::SetOn) : i18n::get(StrKey::SetOff);
 #ifdef OH_LINUX
         if (row == 8) return Settings::searchOtherLocalBanks() ? i18n::get(StrKey::SetOn) : i18n::get(StrKey::SetOff);
+        if (row == 9) return Settings::extBankWrite() ? i18n::get(StrKey::SetOn) : i18n::get(StrKey::SetOff);
 #else
         if (row == 8) return Settings::showFrlgRoms() ? i18n::get(StrKey::SetOn) : i18n::get(StrKey::SetOff);
         if (row == 9) return ""; // bottone sync: niente valore
         if (row == 10) return Settings::frlgAutoSync() ? i18n::get(StrKey::SetOn) : i18n::get(StrKey::SetOff);
         if (row == 11) return Settings::searchOtherLocalBanks() ? i18n::get(StrKey::SetOn) : i18n::get(StrKey::SetOff);
+        if (row == 12) return Settings::extBankWrite() ? i18n::get(StrKey::SetOn) : i18n::get(StrKey::SetOff);
 #endif
         return "";
     }
@@ -680,14 +704,6 @@ static bool writeBackupMb(const std::string& basePath, long mb) {    std::string
     return true;
 }
 
-// La prima query multicast a freddo si perde spesso (join/ARP): se vuota se ne
-// fa una seconda, come l'autoboot.
-static int mdnsQueryOhnxRetry(MdnsOhnxResult* out, int maxOut, int timeoutMs, bool* cancel) {
-    int n = mdnsQueryOhnx(out, maxOut, timeoutMs, cancel);
-    if (n <= 0 && !(cancel && *cancel)) n = mdnsQueryOhnx(out, maxOut, timeoutMs, cancel);
-    return n;
-}
-
 // URL update.cfg via mDNS invece di digitarla a mano (feedback diretto: su
 // R36S non c'e' tastiera virtuale, beginTextInput(EditUpdateUrl) era un
 // no-op silenzioso — l'unico modo era editare update.cfg a mano). Cerca
@@ -730,6 +746,10 @@ void UI::editUpdateUrlSmart() {
         if (writeUpdateCfgUrl(basePath_, url)) {
             DebugLog::line("settings: update url da mDNS -> %s", url.c_str());
             showMessageAndWait(i18n::get(StrKey::SetEditUrlHdr), url);
+        } else {
+            DebugLog::line("settings: update url, SCRITTURA FALLITA: %supdate.cfg", basePath_.c_str());
+            showMessageAndWait(i18n::get(StrKey::SetEditUrlHdr),
+                               std::string("SCRITTURA FALLITA:\n") + basePath_ + "update.cfg");
         }
         return;
     }
@@ -737,8 +757,12 @@ void UI::editUpdateUrlSmart() {
     // Nessun server mDNS trovato: su Switch ripiega su swkbd (comunque
     // disponibile), su R36S avvisa esplicitamente invece del no-op muto di
     // prima -- beginTextInput(EditUpdateUrl) resta il fallback identico.
-#ifdef OH_LINUX
+    // Il messaggio spiega il contesto su entrambe (prima su Switch la
+    // tastiera si apriva senza dire perche').
+    DebugLog::line("settings: editUpdateUrlSmart, nessun server mDNS, fallback tastiera");
     showMessageAndWait(i18n::get(StrKey::SetEditUrlHdr), i18n::get(StrKey::UpdateNoMdns));
+#ifdef OH_LINUX
+    return;
 #endif
     beginTextInput(TextInputPurpose::EditUpdateUrl);
 }
@@ -807,11 +831,14 @@ void UI::remoteSyncPairRow() {
         remoteDeviceHost_ = hh;
         remoteDeviceToken_ = token;
         updateRemoteRole(hh);
+        updateRemoteRole(hh);
         markDirty();
+        showMessageAndWait(i18n::get(StrKey::SyncDevice), hub.instance);
     } else {
         DebugLog::line("remote sync: pair, login fallito su %s: %s", hh.c_str(), err.c_str());
+        showMessageAndWait(i18n::get(StrKey::SyncDevice),
+                           i18n::fmt(StrKey::DevSyncLoginFailed, err));
     }
-    showMessageAndWait(i18n::get(StrKey::SyncDevice), hub.instance);
 }
 
 bool UI::anyPopupOpen() const {
@@ -1163,8 +1190,10 @@ void UI::settingsRowActivate(int cat, int row, int dir, bool& running) {
     } else if (cat == 2) {
         if (row == 0) {
             setCryptoEngine(useOpenHome() ? CryptoEngine::PK : CryptoEngine::OH);
+#ifndef OH_LINUX
         } else if (row == 1) {
             installLauncherForwarder();
+#endif
         } else if (row == sysConfirmRow()) {
             Settings::setConfirmExit(!Settings::confirmExit());
         } // Emulatore predefinito (ghost compresa): riga info, nessuna azione
@@ -1217,6 +1246,10 @@ void UI::settingsRowActivate(int cat, int row, int dir, bool& running) {
             bool on = !Settings::searchOtherLocalBanks();
             Settings::setSearchOtherLocalBanks(on);
             DebugLog::line("settings: search_other_local_banks=%d", on ? 1 : 0);
+        } else if (row == 9) {
+            bool on = !Settings::extBankWrite();
+            Settings::setExtBankWrite(on);
+            DebugLog::line("settings: ext_banks_writable=%d", on ? 1 : 0);
 #else
         } else if (row == 8) {
             bool on = !Settings::showFrlgRoms();
@@ -1236,6 +1269,10 @@ void UI::settingsRowActivate(int cat, int row, int dir, bool& running) {
             bool on = !Settings::searchOtherLocalBanks();
             Settings::setSearchOtherLocalBanks(on);
             DebugLog::line("settings: search_other_local_banks=%d", on ? 1 : 0);
+        } else if (row == 12) {
+            bool on = !Settings::extBankWrite();
+            Settings::setExtBankWrite(on);
+            DebugLog::line("settings: ext_banks_writable=%d", on ? 1 : 0);
 #endif
         }
         // Riga Spazio rimossa: il conteggio rallentava tutto (verra rifatta bene).
@@ -1685,8 +1722,13 @@ void UI::drawSettingsPopup() {
     std::string _foot = i18n::get(_footKey);
     if (_isSlider && _foot == _footKey) _foot = i18n::get(StrKey::SetFooter); // fallback se traduzione manca
     // Errore sync in pagina: ultima riga disponibile (warn in barra inclusa).
-    if (setCat_ == 6 && !syncLastErr_.empty())
-        _foot += std::string("  ! ") + syncLastErr_;
+    // Troncato: un errore di rete lungo usciva dal popup arrotondato.
+    if (setCat_ == 6 && !syncLastErr_.empty()) {
+        std::string err = syncLastErr_;
+        constexpr size_t MAX_ERR = 64;
+        if (err.size() > MAX_ERR) err = err.substr(0, MAX_ERR - 3) + "...";
+        _foot += std::string("  ! ") + err;
+    }
     drawHintLineCentered(_foot, popX + POP_W / 2, popY + POP_H - 20, T().textDim);
 }
 

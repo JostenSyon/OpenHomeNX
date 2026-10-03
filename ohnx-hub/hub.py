@@ -377,17 +377,24 @@ def main():
             # connect() UDP non manda traffico.
             forced = os.environ.get("OHNX_HUB_IP", "").strip()
             if forced:
-                return forced
-            for target in ("8.8.8.8", "192.168.4.1", "10.255.255.255"):
                 try:
-                    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                    socket.inet_aton(forced)
+                except OSError:
+                    print("ohnx hub: OHNX_HUB_IP '%s' non valido, lo ignoro" % forced, flush=True)
+                    forced = ""
+                else:
+                    return forced
+            for target in ("8.8.8.8", "192.168.4.1", "10.255.255.255"):
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
                     s.connect((target, 80))
                     ip = s.getsockname()[0]
-                    s.close()
-                    if ip and not ip.startswith("127."):
-                        return ip
                 except OSError:
-                    pass
+                    continue
+                finally:
+                    s.close()
+                if ip and not ip.startswith("127."):
+                    return ip
             return None
 
         lip = _lan_ip()
@@ -414,7 +421,9 @@ def main():
                         "fb": "1" if a.compat_port else "0",
                         "role": role, "uuid": hubUuid,
                         "dev": host0},
-            server=socket.gethostname() + ".local.",
+            # server dal nome pubblicato (host0), non dall'hostname reale:
+            # con OHNX_HUB_NAME i due divergerebbero.
+            server=host0 + ".local.",
         )
         zc = Zeroconf()
         zc.register_service(svc)

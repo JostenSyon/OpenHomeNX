@@ -38,8 +38,19 @@ public:
     bool bankExists(const std::string& name) const;
     bool deleteBank(const std::string& name);
     bool renameBank(const std::string& oldName, const std::string& newName);
+    // true se path appartiene a una banca external (file di un'altra app):
+    // sola lettura qui, mai scriverci/spostarlo/cancellarlo.
+    bool isExternalPath(const std::string& path) const;
+    // Adotta una banca external: la copia nella NOSTRA banks/<gioco>/ (nome
+    // unico, mai overwrite) e ricarica la lista. Il file originale non viene
+    // mai toccato/cancellato. Ritorna il nuovo path, "" se fallisce.
+    // renameTo vuoto = stesso nome file d'origine.
+    std::string adoptExternalPath(const std::string& path, const std::string& renameTo = "");
     std::string loadBank(const std::string& name, Bank& bank);
     std::string pathFor(const std::string& name) const;
+    // -1 se il file non si apre/parse (corrotto/troncato): il chiamante deve
+    // marcarlo invalido, mai elencarlo come banca sana a 0 slot (aprirla la
+    // mostrerebbe vuota e il primo save la sovrascriverebbe).
     static int countOccupied(const std::string& filePath);
     static int countBanks(const std::string& basePath, GameType game);
 

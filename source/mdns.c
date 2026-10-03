@@ -228,3 +228,12 @@ fail:
     return -1;
 }
 
+// Doppio giro condiviso (vedi mdns.h): il secondo costa solo se serve.
+int mdnsQueryOhnxRetry(MdnsOhnxResult* out, int maxOut, int timeoutMs,
+                       const bool* cancel) {
+    int n = mdnsQueryOhnx(out, maxOut, timeoutMs, cancel);
+    if (n <= 0 && !(cancel && *cancel))
+        n = mdnsQueryOhnx(out, maxOut, timeoutMs, cancel);
+    return n;
+}
+

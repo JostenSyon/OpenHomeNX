@@ -1009,7 +1009,7 @@ void UI::showLauncherPromptPopup() {
             y += 24;
         }
 
-        drawTextCentered(i18n::get(StrKey::LauncherPromptFooter), popX + POP_W / 2, popY + POP_H - 26, T().textDim, fontSmall_);
+        drawHintLineCentered(i18n::get(StrKey::LauncherPromptFooter), popX + POP_W / 2, popY + POP_H - 26, T().textDim);
 
         SDL_RenderPresent(renderer_);
         SDL_Delay(16);
@@ -1149,7 +1149,9 @@ void UI::run(const std::string& basePath, const std::string& savePath) {
     // Safety net: main() normally does this via tryUpdateBounce() before we get
     // here, so on a normal boot finalizePendingUpdate() returns false and this
     // is skipped. Kept in case the pending .new appears after main()'s check.
-    if (finalizePendingUpdate()) {
+    // Qui siamo sempre nel boot canonico (il boot .new lo gestisce main()),
+    // quindi runningIsNew=false: mai copiare, solo re-arm.
+    if (finalizePendingUpdate(false)) {
         showWorking(i18n::get(StrKey::UpdateUpdating));
         SDL_Delay(150);
         return;  // main() cleans up -> libnx exit chainloads nextLoad (the real .nro)
@@ -1285,10 +1287,14 @@ void UI::run(const std::string& basePath, const std::string& savePath) {
             // anche avviato da Album (R su un gioco), quindi non e' un
             // prerequisito reale -- coerente con la voce Impostazioni,
             // che infatti non lo controlla piu' nemmeno lei.
+            // Su Linux (R36S) niente popup: il launcher e' lo .sh nei ports,
+            // il forwarder Switch non esiste qui (era solo confusione).
+#ifndef OH_LINUX
             if (!hasSeenLauncherPrompt()) {
                 showLauncherPromptPopup();
                 markLauncherPromptSeen();
             }
+#endif
         }
         if (!autoPrompted_ && (screen_ == AppScreen::GameSelector ||
                                screen_ == AppScreen::ProfileSelector)) {
@@ -1472,8 +1478,10 @@ void UI::run(const std::string& basePath, const std::string& savePath) {
                 }
                 // Hub non visto da mDNS al boot ma il device risulta vivo (worker
                 // di presenza): il multicast era solo in ritardo, ritenta una volta.
+                // Solo server (role=hub): su un peer role=device il retry
+                // richiederebbe l'hub e fallirebbe daccapo.
                 if (autoBootNoServerPending_ && remoteDeviceAvailable_ &&
-                    !remoteDeviceHost_.empty()) {
+                    remoteIsServer_ && !remoteDeviceHost_.empty()) {
                     autoBootNoServerPending_ = false;
                     bool started = remoteSyncAutoBootRetryNoServer();
                     DebugLog::line("remote sync: autoboot, retry dopo kind=1 %s",
@@ -2226,6 +2234,57 @@ bool UI::saveBankFiles() {
     // An untouched open bank is not rewritten — no popup, no LED, no file churn.
     bool writeLeft  = isDualBankMode() && !leftBankPath_.empty() && bankLeft_.isDirty();
     bool writeRight = !activeBankPath_.empty() && bank_.isDirty();
+    if (!writeLeft && !writeRight)
+        return true;
+    // Banche external (file di un'altra app): mai scriverci sopra, ma i
+    // Pokemon presi da li' devono arrivare nelle nostre (il motivo per cui
+    // si aprono). A = adotta una copia nella nostra banks/ e salva li';
+    // B = salta le external (ricordato per la sessione) e salva solo le
+    // nostre — mai trappola, mai spam a ogni save.
+    auto extDirty = [&](const std::string& path) {
+        // Solo in sola lettura (default): in modalita' scrivibile i depositi
+        // vanno sul file altrui come su una nativa (spunta Dati).
+        return !Settings::extBankWrite() && bankManager_.isExternalPath(path) &&
+               extSkipSet_.find(path) == extSkipSet_.end();
+    };
+    bool extLeft = writeLeft && extDirty(leftBankPath_);
+    bool extRight = writeRight && extDirty(activeBankPath_);
+    if (extLeft || extRight) {
+        if (!showConfirmDialog(i18n::get(StrKey::BankExternalTitle),
+                               i18n::get(StrKey::BankAdoptBody))) {
+            if (extLeft) extSkipSet_.insert(leftBankPath_);
+            if (extRight) extSkipSet_.insert(activeBankPath_);
+            DebugLog::line("bank: external saltate (scelta sessione), salvo solo le nostre");
+        } else {
+            auto adoptOne = [&](std::string& path, std::string& name) -> bool {
+                std::string np = bankManager_.adoptExternalPath(path);
+                if (np.empty()) {
+                    DebugLog::line("bank: adopt fallita per %s", path.c_str());
+                    showMessageAndWait(i18n::get(StrKey::BankExternalTitle),
+                                       i18n::get(StrKey::BankExternalBody));
+                    return false;
+                }
+                path = np;
+                auto slash = np.find_last_of("/\\");
+                std::string stem = (slash == std::string::npos) ? np : np.substr(slash + 1);
+                if (stem.size() > 4 && stem.substr(stem.size() - 4) == ".bin")
+                    stem = stem.substr(0, stem.size() - 4);
+                name = stem;
+                markDirty();
+                return true;
+            };
+            if (extLeft && !adoptOne(leftBankPath_, leftBankName_)) return false;
+            if (extRight && !adoptOne(activeBankPath_, activeBankName_)) return false;
+        }
+    }
+    // Riscrive i flag dopo adopt/skip: le adottate non sono piu' external,
+    // le skippate non si salvano (il loro file non si tocca mai).
+    // In modalita' scrivibile i path external si salvano diretti (deposito
+    // come su nativa): nessun filtro.
+    if (!Settings::extBankWrite()) {
+        writeLeft = writeLeft && !bankManager_.isExternalPath(leftBankPath_);
+        writeRight = writeRight && !bankManager_.isExternalPath(activeBankPath_);
+    }
     if (!writeLeft && !writeRight)
         return true;
     showWorking(i18n::get(StrKey::Saving));

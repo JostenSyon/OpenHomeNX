@@ -3,6 +3,9 @@
 Organizza in dist/uploads/logs/ e dist/uploads/saves/ (i vecchi file restano
 in dist/uploads/ dov'erano, nessun move automatico)."""
 import os, pathlib, datetime
+import sys
+import threading
+import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 DIST = pathlib.Path(__file__).parent.parent / "dist"
@@ -75,9 +78,6 @@ class Handler(SimpleHTTPRequestHandler):
         super().handle_error(request, client_address)
 
 if __name__ == "__main__":
-    import sys
-    import threading
-    import time
     port = int(sys.argv[1]) if len(sys.argv)>1 else 8000
     addr = ("0.0.0.0", port)
     print(f"Serving {DIST} su http://<ip>:{port}/  — POST /upload -> {LOG_DIR}/, /upload-save -> {SAVE_DIR}/")
@@ -121,14 +121,21 @@ if __name__ == "__main__":
         import socket as _socket
 
         def _lan_ip():
-            try:
-                s = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
-                s.connect(("192.168.4.1", 80))
-                ip = s.getsockname()[0]
-                s.close()
-                return ip
-            except OSError:
-                return None
+            # Come hub.py: prova piu' target, mai loopback (un 127.x
+            # pubblicato sarebbe irraggiungibile dalla Switch).
+            for target in (("192.168.4.1", 80), ("192.168.1.1", 80), ("8.8.8.8", 80)):
+                try:
+                    s = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
+                    try:
+                        s.connect(target)
+                        ip = s.getsockname()[0]
+                    finally:
+                        s.close()
+                    if ip and not ip.startswith("127."):
+                        return ip
+                except OSError:
+                    continue
+            return None
 
         lip = _lan_ip()
         hostname = _socket.gethostname().split(".")[0]
@@ -140,13 +147,23 @@ if __name__ == "__main__":
             properties={"v": "1", "api": "/", "role": "update", "dev": hostname},
             server=_socket.gethostname() + ".local.",
         )
-        Zeroconf().register_service(svc)
+        zc = Zeroconf()
+        zc.register_service(svc)
         print(f"[mdns] _ohnx-sync._tcp pubblicato (role=update, porta {port})")
     except ImportError:
         print("[mdns] zeroconf assente, nessun publish (pip install zeroconf per abilitarlo)")
+        zc = None
     except Exception as e:
         print(f"[mdns] publish fallito (non bloccante): {e}")
+        zc = None
     try:
         ThreadingHTTPServer(addr, Handler).serve_forever()
     except KeyboardInterrupt:
         print("\nserver fermato.")
+    finally:
+        if zc is not None:
+            try:
+                zc.unregister_all_services()
+                zc.close()
+            except Exception:
+                pass

@@ -107,6 +107,10 @@ void UI::freeSprites() {
             SDL_DestroyTexture(tex);
     }
     buttonGlyphCache_.clear();
+    if (boxBgTex_[0]) { SDL_DestroyTexture(boxBgTex_[0]); boxBgTex_[0] = nullptr; }
+    if (boxBgTex_[1]) { SDL_DestroyTexture(boxBgTex_[1]); boxBgTex_[1] = nullptr; }
+    boxBgKey_[0] = BoxBgKey{};
+    boxBgKey_[1] = BoxBgKey{};
     if (iconShiny_)      { SDL_DestroyTexture(iconShiny_);      iconShiny_ = nullptr; }
     if (iconAlpha_)      { SDL_DestroyTexture(iconAlpha_);      iconAlpha_ = nullptr; }
     if (iconShinyAlpha_) { SDL_DestroyTexture(iconShinyAlpha_); iconShinyAlpha_ = nullptr; }
@@ -580,7 +584,11 @@ int UI::buttonGlyphWidth(const std::string& token) {
 // neutri, vedi il commento su drawButtonGlyph in ui.h), quindi non va mai
 // invalidata al cambio tema come textCache_ -- solo a freeSprites().
 SDL_Texture* UI::getButtonGlyphShapeTexture(const std::string& token, int w, int h) {
-    auto it = buttonGlyphCache_.find(token);
+    // Chiave con dimensioni: a parita' di token la taglia e' fissa oggi
+    // (fontSmall_), ma un reload font con metriche diverse non deve mai
+    // riusare sagome stirate.
+    std::string key = token + '\x1f' + std::to_string(w) + 'x' + std::to_string(h);
+    auto it = buttonGlyphCache_.find(key);
     if (it != buttonGlyphCache_.end()) return it->second;
 
     static const SDL_Color fill{235, 235, 235, 255};
@@ -589,7 +597,7 @@ SDL_Texture* UI::getButtonGlyphShapeTexture(const std::string& token, int w, int
     int tw = w * SS, th = h * SS;
     SDL_Texture* tex = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA8888,
                                           SDL_TEXTUREACCESS_TARGET, tw, th);
-    if (!tex) { buttonGlyphCache_[token] = nullptr; return nullptr; }
+    if (!tex) { buttonGlyphCache_[key] = nullptr; return nullptr; }
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
 
     SDL_Texture* prevTarget = SDL_GetRenderTarget(renderer_);
@@ -615,7 +623,7 @@ SDL_Texture* UI::getButtonGlyphShapeTexture(const std::string& token, int w, int
     SDL_SetRenderTarget(renderer_, prevTarget);
 
     SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear);
-    buttonGlyphCache_[token] = tex;
+    buttonGlyphCache_[key] = tex;
     return tex;
 }
 
@@ -699,7 +707,18 @@ void UI::drawStatusBar(const std::string& msg) {
     drawRect(0, SCREEN_H - 35, SCREEN_W, 35, T().statusBarBg);
     const int cy = SCREEN_H - 35 / 2 - 1;
     const int textY = SCREEN_H - 26;
-    drawHintLine(msg, 15, textY, cy, T().statusText, false);
+    // La riga parte da x=15 senza controllo: con glifi + gap gli hint
+    // escono dal bordo (peggio su R36S, 640px). Taglia hint interi dalla
+    // coda — mai a meta' token (il parser lavora sui separatori doppi).
+    std::string fit = msg;
+    for (int guard = 0; guard < 8; guard++) {
+        int w = drawHintLine(fit, 0, textY, cy, T().statusText, true);
+        if (w <= SCREEN_W - 30) break;
+        size_t dbl = fit.rfind("  ");
+        if (dbl == std::string::npos) break;
+        fit = fit.substr(0, dbl);
+    }
+    drawHintLine(fit, 15, textY, cy, T().statusText, false);
 }
 
 // Variante centrata (footer di popup: Impostazioni, e chiunque altro
@@ -711,7 +730,11 @@ void UI::drawHintLineCentered(const std::string& msg, int cx, int centerY, SDL_C
     int textH = getTextEntry("Ag", fontSmall_, textColor).h;
     int textY = centerY - textH / 2;
     int totalW = drawHintLine(msg, 0, textY, centerY, textColor, true);
-    drawHintLine(msg, cx - totalW / 2, textY, centerY, textColor, false);
+    // Mai partire fuori schermo a sinistra (un errore di rete lungo nel
+    // footer impostazioni sforava dal popup arrotondato): clamp a 8px.
+    int sx = cx - totalW / 2;
+    if (sx < 8) sx = 8;
+    drawHintLine(msg, sx, textY, centerY, textColor, false);
 }
 
 std::string UI::mainViewStatus() {
@@ -853,43 +876,96 @@ void UI::drawBoxBackground(int gridX, int gridY, int gridW, int gridH, int patte
     int r = std::max(8, CELL_W / 5);
     int style = Settings::boxStyle();
     SDL_Color bg;
-
+    SDL_Color accent{0, 0, 0, 255};
     if (style == 2) {
         auto acIt = gameAccentCache_.find(gameType);
-        bg = (acIt != gameAccentCache_.end()) ? acIt->second : flatBgColorFor(gameType);
-        drawRoundRectGradientH(gridX, gridY, gridW, gridH, r, bg, SDL_Color{0, 0, 0, 255});
+        accent = (acIt != gameAccentCache_.end()) ? acIt->second : flatBgColorFor(gameType);
+        bg = accent;
     } else {
         bg = T().slotFull;
-        drawRoundRect(gridX, gridY, gridW, gridH, r, bg);
+    }
 
-        if (style == 1) {
-            // Tile a colori fissi (secondo batch, devtools/png_rgb/): niente
-            // color-mod — il colore e' gia' nel PNG, come nei giochi veri.
-            // Sempre ATTACCATE (seamless, mai un gap fra una ripetizione e
-            // l'altra: il tentativo con lo spazio tra le tile le rendeva
-            // incomprensibili, feedback diretto). Per renderle meno fitte si
-            // ingrandisce la tile stessa (meno ripetizioni sulla stessa
-            // area), non la si separa. Alpha ridotta parecchio (130 -> 70):
-            // ancora "ipnotiche"/distraenti a piena saturazione, la citta'
-            // in particolare (feedback diretto) — molto piu' appannate
-            // cosi', restano un wallpaper riconoscibile ma smorzato, mai in
-            // competizione visiva col contenuto del box.
-            SDL_Texture* tile = getWallpaperTile(pattern);
-            if (tile) {
-                SDL_SetTextureAlphaMod(tile, 70);
-                SDL_Rect clip = {gridX, gridY, gridW, gridH};
-                SDL_RenderSetClipRect(renderer_, &clip);
-                const int tileSize = 56; // 32px sorgente scalata su, meno ripetizioni
-                for (int py = gridY; py < gridY + gridH; py += tileSize) {
-                    for (int px = gridX; px < gridX + gridW; px += tileSize) {
-                        SDL_Rect dst = {px, py, tileSize, tileSize};
-                        SDL_RenderCopy(renderer_, tile, nullptr, &dst);
-                    }
-                }
-                SDL_RenderSetClipRect(renderer_, nullptr);
-                SDL_SetTextureAlphaMod(tile, 255);
+    // Corpo che disegna il fondo all'origine (ox,oy): riusato sia per il
+    // render diretto che per la texture cache (con target impostato le
+    // stesse chiamate finiscono nella texture).
+    auto renderBg = [&](int ox, int oy) {
+        if (style == 2) {
+            drawRoundRectGradientH(ox, oy, gridW, gridH, r, accent, SDL_Color{0, 0, 0, 255});
+            return;
+        }
+        drawRoundRect(ox, oy, gridW, gridH, r, bg);
+        if (style != 1) return;
+        // Tile a colori fissi (secondo batch, devtools/png_rgb/): niente
+        // color-mod — il colore e' gia' nel PNG, come nei giochi veri.
+        // Sempre ATTACCATE (seamless, mai un gap fra una ripetizione e
+        // l'altra: il tentativo con lo spazio tra le tile le rendeva
+        // incomprensibili, feedback diretto). Per renderle meno fitte si
+        // ingrandisce la tile stessa (meno ripetizioni sulla stessa
+        // area), non la si separa. Alpha ridotta parecchio (130 -> 70):
+        // ancora "ipnotiche"/distraenti a piena saturazione, la citta'
+        // in particolare (feedback diretto) — molto piu' appannate
+        // cosi', restano un wallpaper riconoscibile ma smorzato, mai in
+        // competizione visiva col contenuto del box.
+        SDL_Texture* tile = getWallpaperTile(pattern);
+        if (!tile) return;
+        SDL_SetTextureAlphaMod(tile, 70);
+        // Clip insettata di r: il pannello e' arrotondato ma il clip
+        // rect e' quadrato — senza inset le tile spuntavano dagli
+        // angoli oltre il contorno. La banda mostra il fondo base.
+        const int ix0 = ox + r, iy0 = oy + r;
+        const int ix1 = ox + gridW - r, iy1 = oy + gridH - r;
+        SDL_Rect clip = {ix0, iy0, ix1 - ix0, iy1 - iy0};
+        SDL_RenderSetClipRect(renderer_, &clip);
+        const int tileSize = 56; // 32px sorgente scalata su, meno ripetizioni
+        for (int py = iy0; py < iy1; py += tileSize) {
+            for (int px = ix0; px < ix1; px += tileSize) {
+                SDL_Rect dst = {px, py, tileSize, tileSize};
+                SDL_RenderCopy(renderer_, tile, nullptr, &dst);
             }
         }
+        SDL_RenderSetClipRect(renderer_, nullptr);
+        SDL_SetTextureAlphaMod(tile, 255);
+    };
+
+    // Cache a 2 slot MRU (vedi ui.h): hit = 1 copy, miss = 1 render.
+    BoxBgKey key{style, pattern, gridW, gridH, themeIndex_, accent.r, accent.g, accent.b};
+    SDL_Texture* tex = nullptr;
+    if (gridW > 0 && gridH > 0) {
+        for (int s = 0; s < 2; s++) {
+            if (boxBgTex_[s] && key == boxBgKey_[s]) {
+                tex = boxBgTex_[s];
+                // MRU: lo slot usato va in 0 (l'altro resta come vittima
+                // designata al prossimo miss).
+                if (s == 1) {
+                    std::swap(boxBgTex_[0], boxBgTex_[1]);
+                    std::swap(boxBgKey_[0], boxBgKey_[1]);
+                }
+                break;
+            }
+        }
+        if (!tex) {
+            if (boxBgTex_[1]) { SDL_DestroyTexture(boxBgTex_[1]); boxBgTex_[1] = nullptr; }
+            boxBgTex_[1] = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA8888,
+                                             SDL_TEXTUREACCESS_TARGET, gridW, gridH);
+            if (boxBgTex_[1]) {
+                SDL_SetTextureBlendMode(boxBgTex_[1], SDL_BLENDMODE_BLEND);
+                SDL_SetRenderTarget(renderer_, boxBgTex_[1]);
+                SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 0);
+                SDL_RenderClear(renderer_);
+                renderBg(0, 0);
+                SDL_SetRenderTarget(renderer_, nullptr);
+                boxBgKey_[1] = key;
+                std::swap(boxBgTex_[0], boxBgTex_[1]);
+                std::swap(boxBgKey_[0], boxBgKey_[1]);
+                tex = boxBgTex_[0];
+            }
+        }
+    }
+    if (tex) {
+        SDL_Rect dst = {gridX, gridY, gridW, gridH};
+        SDL_RenderCopy(renderer_, tex, nullptr, &dst);
+    } else {
+        renderBg(gridX, gridY); // renderer senza target (es. dummy): diretto
     }
 
     drawRoundRectOutline(gridX, gridY, gridW, gridH, r, shadeColor(bg, -40), 2);
@@ -1983,26 +2059,40 @@ void UI::drawMenuPopup() {
     int menuCount = vi;
 
     constexpr int POP_W = 380;
-    int POP_H = 50 + menuCount * 36 + 30;
+    int rowH = 36;
+    // Righe visibili: su schermi bassi (R36S 480p: 12 voci = 512px > 480)
+    // il popup usciva dallo schermo con titolo/footer illeggibili. Clamp +
+    // scroll che segue il cursore (stesso pattern del folder browser).
+    int visRows = menuCount;
+#ifdef OH_LINUX
+    int maxVis = (SCREEN_H - 40 - 50 - 30) / rowH;
+    if (maxVis < 1) maxVis = 1;
+    if (visRows > maxVis) visRows = maxVis;
+#endif
+    int POP_H = 50 + visRows * rowH + 30;
     int popX, popY;
     popupFrame(POP_W, POP_H, i18n::get(StrKey::MenuTitle), popX, popY);
 
-    int rowH = 36;
     int startY = popY + 50;
 
     // Clamp selezione se menuCount è cambiato (es. hasExport)
     if (menuSelection_ >= menuCount) menuSelection_ = menuCount - 1;
     if (menuSelection_ < 0) menuSelection_ = menuCount - 1;
+    int start = 0;
+    if (menuSelection_ >= visRows) start = menuSelection_ - visRows + 1;
+    if (start + visRows > menuCount) start = menuCount - visRows;
+    if (start < 0) start = 0;
 
-    for (int i = 0; i < menuCount; i++) {
-        int rowY = startY + i * rowH;
+    for (int r = 0; r < visRows; r++) {
+        int i = start + r;
+        int rowY = startY + r * rowH;
         if (i == menuSelection_) {
             popupRow(popX + 20, rowY, POP_W - 40, rowH);
         }
         drawTextCentered(visibleLabels[i], popX + POP_W / 2, rowY + (rowH - 4) / 2, T().text, font_);
     }
 
-    drawTextCentered(i18n::get(StrKey::AConfirmBCancelMenu), popX + POP_W / 2, popY + POP_H - 18, T().textDim, fontSmall_);
+    drawHintLineCentered(i18n::get(StrKey::AConfirmBCancelMenu), popX + POP_W / 2, popY + POP_H - 18, T().textDim);
 }
 
 void UI::drawThemeSelectorPopup() {
@@ -2078,7 +2168,7 @@ void UI::drawImportSettingsPopup() {
         drawTextCentered(i18n::get(StrKey::ImportAddPath), popX + POP_W / 2, rowY + (rowH - 4) / 2, T().text, font_);
     }
 
-    drawTextCentered(i18n::get(StrKey::ImportSettingsFooter), popX + POP_W / 2, popY + POP_H - 18, T().textDim, fontSmall_);
+    drawHintLineCentered(i18n::get(StrKey::ImportSettingsFooter), popX + POP_W / 2, popY + POP_H - 18, T().textDim);
 }
 
 void UI::drawFolderBrowserPopup() {
@@ -2122,7 +2212,7 @@ void UI::drawFolderBrowserPopup() {
         }
     }
 
-    drawTextCentered(i18n::get(StrKey::FolderBrowserFooter), popX + POP_W / 2, popY + POP_H - 18, T().textDim, fontSmall_);
+    drawHintLineCentered(i18n::get(StrKey::FolderBrowserFooter), popX + POP_W / 2, popY + POP_H - 18, T().textDim);
 }
 
 void UI::drawLanguageSelectorPopup() {
@@ -2273,7 +2363,7 @@ void UI::drawSearchFilterPopup() {
         visualRow++;
     }
 
-    drawTextCentered(i18n::get(StrKey::FilterFooter), popX + POP_W / 2, popY + POP_H - 18, T().textDim, fontSmall_);
+    drawHintLineCentered(i18n::get(StrKey::FilterFooter), popX + POP_W / 2, popY + POP_H - 18, T().textDim);
 }
 
 void UI::drawSearchResultsPopup() {

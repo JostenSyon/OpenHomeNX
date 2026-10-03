@@ -188,6 +188,11 @@ bool showRomsWithoutSave() { return getInt("show_roms_without_save", 0) != 0; }
 void setShowRomsWithoutSave(bool v) { setInt("show_roms_without_save", v ? 1 : 0); }
 bool searchOtherLocalBanks() { return getInt("search_other_local_banks", 0) != 0; }
 void setSearchOtherLocalBanks(bool v) { setInt("search_other_local_banks", v ? 1 : 0); }
+// Banche external scrivibili (RUBA davvero: depositi/salvataggi vanno sul
+// file dell'altra app). Default OFF = sola lettura (prendi pure, l'originale
+// non si tocca mai).
+bool extBankWrite() { return getInt("ext_banks_writable", 0) != 0; }
+void setExtBankWrite(bool v) { setInt("ext_banks_writable", v ? 1 : 0); }
 bool showFrlgRoms() { return getInt("show_frlg_roms", 0) != 0; }
 void setShowFrlgRoms(bool v) { setInt("show_frlg_roms", v ? 1 : 0); }
 bool frlgAutoSync() { return getInt("frlg_auto_sync", 0) != 0; }

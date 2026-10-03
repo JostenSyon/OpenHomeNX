@@ -364,7 +364,7 @@
     "sendlog_failed": "Upload failed:\n{0}",
     "clearlog_title": "Clear log",
     "clearbphist_title": "Clear backpack history",
-    "clearbphist_body": "Forgets what was gifted from here so far (the games\u2019 real bags are untouched). You will not be able to take back old gifts through this app anymore. Continue?",
+    "clearbphist_body": "Forgets what was gifted from here so far (the games’ real bags are untouched). You will not be able to take back old gifts through this app anymore. Continue?",
     "clearbphist_done": "Backpack history cleared.",
     "clearbphist_failed": "Could not write backpack.json.",
     "set_normalize_save": "Normalize save",
@@ -584,5 +584,13 @@
     "sync_frlg_no_profile": "No profile selected: no native saves.",
     "sync_frlg_need_close": "Close the open FRLG game first (B).",
     "autosync_frlg_title": "Auto-sync FRLG",
-    "show_roms_no_save_desc": "Show games even without a save file (ROM only)."
+    "show_roms_no_save_desc": "Show games even without a save file (ROM only).",
+    "sync_state_partial": "Sync finished with errors",
+    "bank_open_failed": "Can't open bank",
+    "bank_open_failed_body": "The file is corrupted or unreadable.",
+    "bank_external_title": "External bank",
+    "bank_external_body": "Belongs to another app: read-only here. Copy the .bin into our banks/ folder to edit, delete or rename it.",
+    "update_no_space": "Not enough free SD space: {0} free, {1} needed. Free some space and retry.",
+    "bank_adopt_body": "External bank has unsaved changes. A = adopt a copy into our banks and save it. B = save only our banks (external file never touched).",
+    "ext_banks_write_title": "Writable external banks"
 }

@@ -106,6 +106,12 @@ namespace StrKey {
     constexpr const char* LoadingBank          = "loading_bank";
     constexpr const char* NoBankLoaded         = "no_bank_loaded";
     constexpr const char* InvalidBankFile      = "invalid_bank_file";
+    constexpr const char* BankOpenFailed       = "bank_open_failed";
+    constexpr const char* BankOpenFailedBody   = "bank_open_failed_body";
+    constexpr const char* BankExternalTitle    = "bank_external_title";
+    constexpr const char* BankExternalBody     = "bank_external_body";
+    constexpr const char* BankAdoptBody        = "bank_adopt_body";
+    constexpr const char* ExtBanksWriteTitle   = "ext_banks_write_title";
     constexpr const char* BankNameExists       = "bank_name_exists";
     constexpr const char* BankNameExistsBody   = "bank_name_exists_body";
 
@@ -468,6 +474,7 @@ namespace StrKey {
     constexpr const char* UpdateAvailNetBody   = "update_avail_net_body";
     constexpr const char* UpdateDownloading    = "update_downloading";
     constexpr const char* UpdateDlFailed       = "update_dl_failed";
+    constexpr const char* UpdateNoSpace        = "update_no_space";
     constexpr const char* UpdateSameDbgTitle   = "update_same_dbg_title";
     constexpr const char* UpdateSameDbgBody    = "update_same_dbg_body";
     constexpr const char* UpdateLatestBody     = "update_latest_body";
@@ -592,6 +599,7 @@ namespace StrKey {
     constexpr const char* SyncStateConnecting  = "sync_state_connecting";
     constexpr const char* SyncStateChecking    = "sync_state_checking";
     constexpr const char* SyncStateOk          = "sync_state_ok";
+    constexpr const char* SyncStatePartial     = "sync_state_partial";
     constexpr const char* SyncStatePending     = "sync_state_pending";
     constexpr const char* SyncStateConflict    = "sync_state_conflict";
     constexpr const char* BulkGlobalTitle      = "bulk_global_title";

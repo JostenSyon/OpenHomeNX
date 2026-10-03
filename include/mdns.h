@@ -24,7 +24,7 @@ typedef struct {
     int port;           // record SRV
     char api[32];       // da TXT (default "/ohnx")
     int fb;             // da TXT: 1 se lo shim filebrowser e' attivo
-    char role[16];      // da TXT: "hub" | "device" | "" (sconosciuto)
+    char role[16];      // da TXT: "hub" | "device" | "hub,update" | "" (sconosciuto)
     char uuid[40];      // da TXT: id persistente server ("" se assente)
     char dev[64];       // da TXT
     int version;        // da TXT ("v")
@@ -36,6 +36,12 @@ typedef struct {
 // (opzionale) = flag cooperativo controllato nel loop di ricezione.
 int mdnsQueryOhnx(MdnsOhnxResult* out, int maxOut, int timeoutMs,
                   const bool* cancel);
+
+// Doppio giro condiviso: la prima query multicast a freddo si perde spesso
+// (join/ARP). Il secondo giro costa timeoutMs solo se il primo e' vuoto e
+// non e' stato annullato. Stessa semantica di mdnsQueryOhnx.
+int mdnsQueryOhnxRetry(MdnsOhnxResult* out, int maxOut, int timeoutMs,
+                       const bool* cancel);
 
 #ifdef __cplusplus
 }
