@@ -1,6 +1,7 @@
 #include "remote_sync.h"
 #include "mdns.h"
 #include "path_utils.h"
+#include "retroarch_cfg.h"
 #include "sync_fingerprint.h"
 #include "debug_log.h"
 #include "settings_cfg.h"
@@ -221,23 +222,6 @@ static int splitHostPort(const std::string& host, std::string& outIp) {
 // TIMEOUT (il connect() vero e proprio parte solo dopo). Questo approccio
 // (connessione TCP nuda, timeout breve, sequenziale) e' quello confermato
 // funzionante e rapido su hardware vero.
-bool probeTcpOpen(const std::string& host, int port, long timeoutMs) {
-    CURL* c = curl_easy_init();
-    if (!c) return false;
-    std::string url;
-    if (host.find(':') == std::string::npos)
-        url = "http://" + host + ":" + std::to_string(port);
-    else
-        url = "http://" + host; // porta gia' dentro ("ip:porta")
-    curl_easy_setopt(c, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(c, CURLOPT_CONNECT_ONLY, 1L);
-    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, timeoutMs);
-    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
-    CURLcode rc = curl_easy_perform(c);
-    curl_easy_cleanup(c);
-    return rc == CURLE_OK;
-}
-
 // Un solo GET su http://<host>/ per verificare il fingerprint di contenuto
 // (vedi il commento sopra la scansione LAN in remote_sync.h): chiamata solo
 // su host che hanno gia' superato probeTcpOpen, quindi con l'ARP gia'
@@ -261,6 +245,26 @@ bool fetchFingerprintBody(const std::string& host, std::string& outBody) {
 }
 
 } // namespace
+
+// probeTcpOpen vive FUORI dal namespace anonimo: e' dichiarato in
+// remote_sync.h e riusato dalla UI (scelta server update). Stesso corpo di
+// prima, solo spostato.
+bool probeTcpOpen(const std::string& host, int port, long timeoutMs) {
+    CURL* c = curl_easy_init();
+    if (!c) return false;
+    std::string url;
+    if (host.find(':') == std::string::npos)
+        url = "http://" + host + ":" + std::to_string(port);
+    else
+        url = "http://" + host; // porta gia' dentro ("ip:porta")
+    curl_easy_setopt(c, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(c, CURLOPT_CONNECT_ONLY, 1L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, timeoutMs);
+    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+    CURLcode rc = curl_easy_perform(c);
+    curl_easy_cleanup(c);
+    return rc == CURLE_OK;
+}
 
 // Ruolo ultimo contatto (vedi remoteSyncNoteRole in header): solo l'ultimo
 // host conta, la UI lo legge subito dopo il login/scan riuscito.
@@ -1442,10 +1446,15 @@ void remoteSyncAutoBootMain(void*) {
             std::string dd = fileBacked ? romsDir() : s_autoImportDir;
             if (fileBacked) {
 #ifdef OH_LINUX
-                std::string sys = sysFolderForUpload(c.type);
-                if (!sys.empty()) {
-                    if (!dd.empty() && dd.back() != '/') dd += "/";
-                    dd += sys + "/";
+                std::string raDir = retroarchSaveDir();
+                if (!raDir.empty()) {
+                    dd = raDir;
+                } else {
+                    std::string sys = sysFolderForUpload(c.type);
+                    if (!sys.empty()) {
+                        if (!dd.empty() && dd.back() != '/') dd += "/";
+                        dd += sys + "/";
+                    }
                 }
 #endif
             }

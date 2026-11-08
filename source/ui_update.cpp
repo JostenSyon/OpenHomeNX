@@ -712,6 +712,7 @@ bool UI::checkForUpdateR36S(const std::string& curVer) {
             if (ifr2 != NetCancelResult::Failed) {
                 netUrl = mdnsUrl;
                 writeUpdateCfgUrl(basePath_, mdnsUrl); // corretta una volta, resta buona
+                Settings::noteUpdateUrlOk(mdnsUrl); // storico per i miss mDNS futuri
                 ifr = ifr2;
             }
         }
@@ -944,6 +945,7 @@ bool UI::checkForUpdate(bool usbOnly) {
                         if (ifr2 != NetCancelResult::Failed) {
                             netUrl = mdnsUrl;
                             writeUpdateCfgUrl(basePath_, mdnsUrl);
+                            Settings::noteUpdateUrlOk(mdnsUrl);
                             ifr = ifr2;
                         }
                     }

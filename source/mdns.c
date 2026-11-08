@@ -229,9 +229,13 @@ fail:
 }
 
 // Doppio giro condiviso (vedi mdns.h): il secondo costa solo se serve.
+// Su wifi instabile anche il secondo puo' perdersi il multicast: terzo giro
+// solo se i primi due sono vuoti e non annullati (costo solo a vuoto).
 int mdnsQueryOhnxRetry(MdnsOhnxResult* out, int maxOut, int timeoutMs,
                        const bool* cancel) {
     int n = mdnsQueryOhnx(out, maxOut, timeoutMs, cancel);
+    if (n <= 0 && !(cancel && *cancel))
+        n = mdnsQueryOhnx(out, maxOut, timeoutMs, cancel);
     if (n <= 0 && !(cancel && *cancel))
         n = mdnsQueryOhnx(out, maxOut, timeoutMs, cancel);
     return n;

@@ -39,7 +39,10 @@ inline std::string rsHostPort(const std::string& ip, int port) {
 // Scansione LAN: niente vera "device discovery" (nessun mDNS di serie su
 // libnx). remoteSyncScanLan() combina tre passi, in questo ordine, su ogni
 // indirizzo della sottorete /24 della Switch:
-//   1) connessione TCP "vuota" (probeTcpOpen, solo connect, timeout breve)
+// Connessione TCP "vuota" (solo connect, niente GET): per sondare un host
+// con timeout breve prima di tentativi costosi. Ritorna true se la porta
+// accetta. Usata anche fuori remote_sync.cpp (scelta server update).
+bool probeTcpOpen(const std::string& host, int port, long timeoutMs);
 //      -- capisce in fretta se qualcosa risponde sulla porta 80, scartando
 //      la stragrande maggioranza degli indirizzi (nessun device);
 //   2) SOLO sugli host che superano il passo 1, un fingerprint di

@@ -5,6 +5,7 @@
 #include "account.h"
 #include "theme.h"
 #include "wondercard.h"
+#include "gba_wallpaper.h"
 #include "import_paths.h"
 #include "import_scan.h"
 #include "autocheck_usb.h"
@@ -93,7 +94,7 @@ enum class DevRow {
     DbgToggle, QuickMenu,
     ClearBp, Normalize, ClearGal,
     SendLog, Crash,
-    ProbeTimeout, DevForget, DevSync,
+    ProbeTimeout, DevForget, ExtractWp, DevSync,
 };
 
 // Animazione "tendina" per voci di menù che appaiono/scompaiono (copia
@@ -370,6 +371,32 @@ private:
     std::unordered_map<int, SDL_Texture*> wallpaperTileCache_;
     SDL_Texture* getWallpaperTile(int idx);
 
+    // Wallpaper veri estratti dalle ROM Gen3 (gba_wallpaper.h): scan una
+    // tantum per ROM (cache scan), texture per (rom, wallpaperId). "" se
+    // niente ROM / niente set coerente -> fallback procedurale.
+    struct RomWpScan {
+        bool done = false;
+        std::string gameCode; // 4 char header 0xAC (BPE/BPR/...)
+        std::vector<GbaWallpaper> walls;
+    };
+    std::unordered_map<std::string, RomWpScan> romWpScan_; // key: romPath
+    std::unordered_map<std::string, SDL_Texture*> romWpTex_; // key: romPath#id
+    std::vector<std::string> wpList_; // nomi file installati, ordinati
+    bool wpListDirty_ = true;
+    // Ritorna la texture del wallpaper id per la ROM (scan lazy + cache).
+    // srcKey = 0 se fallback (va nella BoxBgKey per invalidare il cambio).
+    SDL_Texture* romWallpaperTex(const std::string& romPath, int wallpaperId, int& srcKey);
+    // Estrae e installa gli sfondi Gen3 (vedi sopra): ritorna gli installati.
+    int extractRomWallpapers(int& outRoms);
+    // Sfondi installati (wallpapers/*.png, ordinati): per picker e L/R.
+    // 255 = auto (segue il save). Cache invalidata a ogni estrazione.
+    const std::vector<std::string>& installedWallpapers();
+    SDL_Texture* installedWallpaperTex(int listIdx);
+    // Picker sfondi (overview, Y): -1 annulla, 0-254 scelta, 255 auto.
+    int pickWallpaper(int current);
+    // Prima ROM usabile per il tipo (stesso gruppo save): "" se nessuna.
+    std::string findRomForWallpaper(GameType gameType) const;
+
     // Cache dello sfondo box intero (stile Retro/Galleria): il redraw
     // per-colonna/per-tile ogni frame costava ~600 linee + ~240 copy per
     // pannello. Chiave auto-invalidante (stile, pattern, accento, misure,
@@ -377,11 +404,12 @@ private:
     // Due slot MRU: i due pannelli (sinistra/destra) hanno chiavi diverse,
     // con uno solo si ri-renderizzerebbe a ogni frame (thrash).
     struct BoxBgKey {
-        int style = -1, pattern = -1, w = 0, h = 0, theme = -1;
+        int style = -1, pattern = -1, w = 0, h = 0, theme = -1, wpsrc = 0;
         Uint8 ar = 0, ag = 0, ab = 0;
         bool operator==(const BoxBgKey& o) const {
             return style == o.style && pattern == o.pattern && w == o.w &&
-                   h == o.h && theme == o.theme && ar == o.ar && ag == o.ag && ab == o.ab;
+                   h == o.h && theme == o.theme && wpsrc == o.wpsrc &&
+                   ar == o.ar && ag == o.ag && ab == o.ab;
         }
     };
     SDL_Texture* boxBgTex_[2] = {nullptr, nullptr};
@@ -782,6 +810,12 @@ private:
     // Prima config a boot: scan mDNS, chooser se >1 hub, popup associazione.
     // Ritorna l'indice scelto o -1 (annulla). Solo server (role hub/legacy).
     int pickSyncHub(const std::vector<MdnsOhnxResult>& hubs);
+    // R36S: editor IP/porta col D-pad (niente tastiera virtuale). 5 campi
+    // (4 ottetti + porta): sinistra/destra = campo, su/giu = valore (con
+    // repeat), L/R = +/-10 (porta +/-100). true + out se confermato (A),
+    // false se annullato (B). Chiamato solo su OH_LINUX.
+    bool promptIpPort(const std::string& defIp, int defPort,
+                      std::string& outIp, int& outPort);
     // URL update.cfg via mDNS invece di digitarla a mano (release.sh serve /
     // serve_upload.py pubblicano _ohnx-sync._tcp con role="update"): su R36S
     // non c'e' tastiera virtuale (beginTextInput() per EditUpdateUrl era un
@@ -1656,7 +1690,8 @@ private:
     // griglia, non deve mai coincidere con i confini degli slot) + un solo
     // contorno che lo delimita — stile texture ripetuta dei giochi GBA,
     // niente riquadri singoli che fanno capire quanti slot ci sono davvero.
-    void drawBoxBackground(int gridX, int gridY, int gridW, int gridH, int pattern, GameType gameType);
+    void drawBoxBackground(int gridX, int gridY, int gridW, int gridH, int pattern, GameType gameType,
+                           int cols, int rows, int cellOX, int cellOY);
     void drawBoxViewOverlay();
     void drawBoxPreview(int boxIdx, int anchorX, int anchorY);
     void drawRadarChart(int cx, int cy, int radius, const int values[6], int maxVal);

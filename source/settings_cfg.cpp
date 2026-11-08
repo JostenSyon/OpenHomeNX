@@ -175,19 +175,51 @@ void setBoxartStyle(int v) {
     setInt("boxart_style", v);
 }
 int boxStyle() {
-    int v = getInt("box_style", 0);
-    if (v < 0 || v > 2) v = 0;
+    int v = getInt("box_style", 1);
+    if (v == 3) v = 1; // vecchio "Home" -> nuovo "Retro"
+    if (v < 0 || v > 2) v = 1;
     return v;
 }
 void setBoxStyle(int v) {
     if (v < 0) v = 0;
     if (v > 2) v = 2;
+    if (v == 3) v = 1;
     setInt("box_style", v);
 }
 bool showRomsWithoutSave() { return getInt("show_roms_without_save", 0) != 0; }
 void setShowRomsWithoutSave(bool v) { setInt("show_roms_without_save", v ? 1 : 0); }
 bool searchOtherLocalBanks() { return getInt("search_other_local_banks", 0) != 0; }
 void setSearchOtherLocalBanks(bool v) { setInt("search_other_local_banks", v ? 1 : 0); }
+// Storico URL update funzionanti ("http://ip:porta|...", max 5, recente
+// prima): se mDNS perde colpi, si riprovano questi senza digitare niente
+// (su R36S non c'e' tastiera). Mai spazio: niente URL con spazi.
+std::string updateUrlHist() {
+    auto it = g_kv.find("update_url_hist");
+    return (it == g_kv.end()) ? "" : it->second;
+}
+void noteUpdateUrlOk(const std::string& url) {
+    if (url.empty() || url.find(' ') != std::string::npos) return;
+    std::vector<std::string> keep;
+    keep.push_back(url);
+    std::string cur = updateUrlHist();
+    size_t at = 0;
+    while (at < cur.size() && keep.size() < 5) {
+        size_t bar = cur.find('|', at);
+        std::string one = (bar == std::string::npos) ? cur.substr(at) : cur.substr(at, bar - at);
+        if (!one.empty() && one != url) keep.push_back(one);
+        if (bar == std::string::npos) break;
+        at = bar + 1;
+    }
+    std::string joined;
+    for (size_t i = 0; i < keep.size(); i++) {
+        if (i) joined += '|';
+        joined += keep[i];
+    }
+    if (joined != cur) {
+        g_kv["update_url_hist"] = joined;
+        save();
+    }
+}
 // Banche external scrivibili (RUBA davvero: depositi/salvataggi vanno sul
 // file dell'altra app). Default OFF = sola lettura (prendi pure, l'originale
 // non si tocca mai).

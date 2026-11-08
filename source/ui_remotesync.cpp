@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "path_utils.h"
+#include "retroarch_cfg.h"
 #include "ui_util.h"
 #include "i18n.h"
 #include "crypto_engine.h"
@@ -28,6 +29,7 @@
 #include <ctime>
 #include <dirent.h>
 #include <fstream>
+#include <iterator>
 #include <sys/stat.h>
 #ifdef OH_USB_UPDATE
 #include <usbhsfs.h>
@@ -185,6 +187,111 @@ int rowFromVerdict(FpVerdict v) {
         case FpVerdict::RemoteNewer: return RS_REMOTE_NEWER;
         default: return RS_CONFLICT;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Ricezione "tutti i path abilitati" (decisione utente 2026-11-08, dopo il
+// bug Rosso Fuoco: il download andava in saves/ radice mentre l'emulatore
+// legge saves/gba/ -> save arrivato ma "mai sincronizzato").
+//
+// Destinazioni in ordine:
+//  1. canonica RetroArch: retroarchSaveDir() + <sys>/ sempre, se la dir e'
+//     impostata nel cfg RA: e' dove l'emulatore legge/scrive con
+//     sort_savefiles_by_core_name, il save deve abitarci a prescindere dal
+//     toggle in Percorsi, altrimenti e' invisibile all'emulatore;
+//  2. accanto alle ROM: /roms/<sys>/ solo se quell'entry e' abilitata in
+//     Percorsi (import_paths.cfg; regola del mittente: "se abiliti entrambe
+//     sincronizza entrambe, se solo RA solo quella");
+//  3. fallback (RA assente / sys sconosciuta): la dir flat di prima
+//     (romsDir(): sdmc su Switch, /roms su Linux), cosi' nessun caso perde
+//     una destinazione rispetto al comportamento pre-fix.
+std::vector<std::string> receiveDestDirs(GameType type,
+                                         const std::vector<ImportPathEntry>& paths) {
+    std::vector<std::string> out;
+    std::string sys = sysFolderForUpload(type);
+    auto pushDir = [&out](std::string d) {
+        if (d.empty()) return;
+        while (d.size() > 1 && d.back() == '/') d.pop_back();
+        d += "/";
+        for (const auto& e : out)
+            if (e == d) return;
+        out.push_back(d);
+    };
+#ifdef OH_LINUX
+    // 1) Canonica RA + sottocartella sistema.
+    std::string raDir = retroarchSaveDir();
+    if (!raDir.empty()) pushDir(raDir + (sys.empty() ? std::string() : sys));
+#endif
+    // 2) Accanto alle ROM, solo se quel path e' abilitato in Percorsi.
+    if (!sys.empty()) {
+        std::string romsSys = romsDir() + sys;
+        while (romsSys.size() > 1 && romsSys.back() == '/') romsSys.pop_back();
+        for (const auto& e : paths) {
+            if (!e.enabled) continue;
+            std::string p = e.path;
+            while (p.size() > 1 && p.back() == '/') p.pop_back();
+            if (p == romsSys || p == "/roms/" + sys) { pushDir(romsSys); break; }
+        }
+    }
+    // 3) Fallback: niente RA e /roms/<sys> spenta -> la vecchia dir flat.
+    if (out.empty()) {
+        std::string d = romsDir();
+        if (!sys.empty()) d += sys;
+        pushDir(d);
+    }
+    return out;
+}
+
+// Scrive i byte di un file gia' ricevuto anche nelle ALTRE destinazioni
+// ricevibili (copia atomica <dest>.ohx-tmp -> rename). Logga ogni copia;
+// il fallimento di una copia extra non tocca la primaria. Ritorna le copie
+// extra scritte.
+int mirrorReceived(const std::string& receivedPath, GameType type,
+                   const std::vector<ImportPathEntry>& paths) {
+    std::string name = fileName(receivedPath);
+    size_t dot = name.find_last_of('.');
+    std::string base = dot == std::string::npos ? name : name.substr(0, dot);
+    std::string ext = dot == std::string::npos ? std::string() : name.substr(dot);
+    std::string srcDir = parentDir(receivedPath);
+    while (!srcDir.empty() && srcDir.back() == '/') srcDir.pop_back();
+    srcDir += "/";
+
+    std::ifstream in(receivedPath, std::ios::binary);
+    if (!in.is_open()) {
+        DebugLog::line("remote sync: mirror, sorgente illeggibile %s", receivedPath.c_str());
+        return 0;
+    }
+    std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    if (bytes.empty()) {
+        DebugLog::line("remote sync: mirror, sorgente vuota %s", receivedPath.c_str());
+        return 0;
+    }
+
+    int written = 0;
+    for (const std::string& d : receiveDestDirs(type, paths)) {
+        if (d == srcDir) continue;
+        ensureDir(d);
+        std::string dst = d + base + ext;
+        std::string tmp = dst + ".ohx-tmp";
+        {
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            if (!out.is_open() || !out.write(bytes.data(), (std::streamsize)bytes.size())) {
+                DebugLog::line("remote sync: mirror FALLITO su %s", tmp.c_str());
+                std::remove(tmp.c_str());
+                continue;
+            }
+        }
+        if (std::rename(tmp.c_str(), dst.c_str()) != 0) {
+            DebugLog::line("remote sync: mirror rename fallito %s (errno=%d)", dst.c_str(),
+                           errno);
+            std::remove(tmp.c_str());
+            continue;
+        }
+        written++;
+        DebugLog::line("remote sync: mirror %s -> %s", receivedPath.c_str(), dst.c_str());
+    }
+    return written;
 }
 } // namespace
 
@@ -1095,22 +1202,21 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
         } else if (!c.hasLocal && c.hasRemoteSave) {
             bool fileBacked = isFRLG(c.type) || isImportedFile(c.type) || isGen1File(c.type) ||
                               isGen2File(c.type) || isGen4File(c.type) || isGen5File(c.type);
-            // Dir: romsDir + sottocartella sistema (R36S ha gba/gbc/gb/nds,
-            // Switch piatto) o importDir. Base: dal remoteSavePath vero (il
-            // gameTag collide tra FR e LG!). Ext locale per piattaforma
-            // (.sav Switch, .srm/.dsv R36S: formati raw compatibili GB/GBC/
-            // GBA, .dsv solo round-trip R36S<->hub, mai conversioni).
+            // Destinazione PRIMARIA = prima di receiveDestDirs(): canonica RA
+            // (<raDir>/<sys>, dov'e' che legge l'emulatore) oppure /roms/<sys>.
+            // Le altre destinazioni abilitate seguono dopo la ricezione con
+            // mirrorReceived() (vedi execution, dir == 2). Base: dal
+            // remoteSavePath vero (il gameTag collide tra FR e LG!). Ext
+            // locale per piattaforma (.sav Switch, .srm/.dsv R36S).
             std::string destDir;
             if (fileBacked) {
-                destDir = romsDir();
-#ifdef OH_LINUX
-                // R36S: /roms/gba, /roms/gbc... (flat solo su Switch).
-                std::string sys = sysFolderForUpload(c.type);
-                if (!sys.empty()) {
-                    if (!destDir.empty() && destDir.back() != '/') destDir += "/";
-                    destDir += sys + "/";
+                std::vector<std::string> dests = receiveDestDirs(c.type, importPaths_);
+                if (!dests.empty()) {
+                    destDir = dests.front();
+                } else {
+                    destDir = importPaths_.empty() ? (basePath_ + "import/")
+                                                   : importPaths_.front().path;
                 }
-#endif
             } else {
                 destDir = importPaths_.empty() ? (basePath_ + "import/") : importPaths_.front().path;
             }
@@ -1346,8 +1452,20 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
                 } else {
                     ok = netCall([&]() { return remoteSyncDownload(host, token, it.c.remoteSavePath, dest, opErr); });
                 }
-                if (ok) received++;
-                else failed++;
+                if (ok) {
+                    received++;
+                    // "Tutti i path abilitati": il file ricevuto primario
+                    // viene specchiato anche nelle altre destinazioni
+                    // (retroarchSaveDir/<sys> se e' la primaria e viceversa,
+                    // /roms/<sys> se abilitata), copia atomica, log per
+                    // ciascuna. Fallimenti mirror non invalidano la primaria.
+                    int mirrored = mirrorReceived(dest, it.c.type, importPaths_);
+                    if (mirrored > 0)
+                        DebugLog::line("remote sync: bulk, %s specchiato su %d destinazione(i)",
+                                       tag, mirrored);
+                } else {
+                    failed++;
+                }
                 DebugLog::line("remote sync: bulk, ricezione %s: %s", tag, ok ? "OK" : opErr.c_str());
             } else {
                 // Download gia' fatto (remoteTmp) -> copia nel mount nativo.
@@ -1916,22 +2034,31 @@ void UI::remoteSyncTestRow() {
                         std::remove(c.localPath.c_str());
                         DebugLog::line("remote sync: vecchio save rimosso %s", c.localPath.c_str());
                     }
-                    if (ok) { rescanImportedGames(); markDirty(); }
+                    if (ok) {
+                        // Tutti i path abilitati: specchia la ricezione anche
+                        // nelle altre destinazioni (canonica RA se il locale
+                        // vive accanto alle ROM e viceversa), atomica.
+                        mirrorReceived(destPath, c.type, importPaths_);
+                        rescanImportedGames();
+                        markDirty();
+                    }
                 } else {
-                    // Per file-backed (gba/gbc/gb/nds + FRLG) salva insieme alla ROM
-                    // (romsDir(): sdmc su Switch, /roms su R36S), non nella
-                    // cartella dell'app. Per gli altri usa il primo import path.
+                    // Per file-backed (gba/gbc/gb/nds + FRLG) atterra nella
+                    // destinazione primaria di receiveDestDirs() (canonica RA
+                    // con sottocartella sistema, altrimenti /roms/<sys>), e
+                    // DOPO la ricezione viene specchiato nelle altre
+                    // destinazioni abilitate — mai piu' nella radice RA flat
+                    // (bug Rosso Fuoco). Per gli altri usa il primo import path.
                     std::string localDest;
                     bool fileBacked = isFRLG(c.type) || isImportedFile(c.type) || isGen1File(c.type) || isGen2File(c.type) || isGen4File(c.type) || isGen5File(c.type);
                     if (fileBacked) {
-                        localDest = romsDir();
-#ifdef OH_LINUX
-                        std::string sys = sysFolderForUpload(c.type);
-                        if (!sys.empty()) {
-                            if (!localDest.empty() && localDest.back() != '/') localDest += "/";
-                            localDest += sys + "/";
+                        std::vector<std::string> dests = receiveDestDirs(c.type, importPaths_);
+                        if (!dests.empty()) {
+                            localDest = dests.front();
+                        } else {
+                            localDest = importPaths_.empty() ? (basePath_ + "import/")
+                                                             : importPaths_.front().path;
                         }
-#endif
                     }
                     else localDest = importPaths_.empty() ? (basePath_ + "import/") : importPaths_.front().path;
                     if (!localDest.empty() && localDest.back() != '/') localDest += "/";
@@ -1953,6 +2080,12 @@ void UI::remoteSyncTestRow() {
                     std::string ext = getLocalSaveExtFor(c.type);
                     std::string saveDest = localDest + safeBase + ext;
                     ok = doDownload(c.remoteSavePath, saveDest, c.type);
+                    if (ok) {
+                        // Tutti i path abilitati: specchia il save nelle altre
+                        // destinazioni (se la primaria e' la canonica RA,
+                        // arriva pure accanto alle ROM — e viceversa), atomica.
+                        mirrorReceived(saveDest, c.type, importPaths_);
+                    }
                     // Se manca il gioco (hasLocal==false) e c'è una ROM remota, chiedi se scaricare anche la ROM
                     // così il save diventa subito utilizzabile. Il save deve avere esattamente lo stesso base della ROM.
                     if (ok && c.hasRemoteRom) {

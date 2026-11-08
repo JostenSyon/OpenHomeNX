@@ -279,6 +279,7 @@ static std::vector<DevRow> devRowList(bool debugOn, bool sendOn) {
     // Dimentica dispositivo solo se c'e' un host salvato (altrimenti la
     // scansione parte gia' da zero e la voce non serve).
     if (!Settings::remoteSyncHost().empty()) v.push_back(DevRow::DevForget);
+    v.push_back(DevRow::ExtractWp); // sempre: installa sfondi veri dalle ROM
     v.push_back(DevRow::DevSync);
     return v;
 }
@@ -489,6 +490,7 @@ std::string UI::settingsRowLabel(int cat, int row) const {
         // niente piu' collisioni tra indici di testa e settingsRowCount(5)-N.
         switch (devRowAt(devShownList(), row)) {
             case DevRow::DevSync: return i18n::get(StrKey::DevSyncTitle);
+            case DevRow::ExtractWp: return i18n::get(StrKey::ExtractWpTitle);
             case DevRow::DevForget: return i18n::get(StrKey::DevForgetTitle);
             case DevRow::ProbeTimeout: return i18n::get(StrKey::ProbeTimeoutTitle);
             case DevRow::DbgToggle: return i18n::get(StrKey::SetDebugToggle);
@@ -744,6 +746,7 @@ void UI::editUpdateUrlSmart() {
         std::string url = "http://" + std::string(servers[(size_t)pick].ip) +
                           ":" + std::to_string(servers[(size_t)pick].port);
         if (writeUpdateCfgUrl(basePath_, url)) {
+            Settings::noteUpdateUrlOk(url);
             DebugLog::line("settings: update url da mDNS -> %s", url.c_str());
             showMessageAndWait(i18n::get(StrKey::SetEditUrlHdr), url);
         } else {
@@ -754,17 +757,277 @@ void UI::editUpdateUrlSmart() {
         return;
     }
 
+    // Nessun server mDNS trovato (o multicast perso: su wifi instabile
+    // capita): prima di arrenderti prova lo storico URL che hanno gia'
+    // funzionato (probe TCP breve, niente download). Su R36S non c'e'
+    // tastiera, quindi senza questo non c'e' modo manuale di metterne uno.
+    {
+        std::vector<MdnsOhnxResult> known;
+        std::string hist = Settings::updateUrlHist();
+        size_t at = 0;
+        while (at < hist.size()) {
+            size_t bar = hist.find('|', at);
+            std::string url = (bar == std::string::npos) ? hist.substr(at) : hist.substr(at, bar - at);
+            if (bar == std::string::npos) at = hist.size();
+            else at = bar + 1;
+            if (url.empty()) continue;
+            // "http://ip:porta" -> ip + porta (default 8000).
+            std::string hp = url;
+            const std::string proto = "http://";
+            if (hp.rfind(proto, 0) == 0) hp = hp.substr(proto.size());
+            size_t slash = hp.find('/');
+            if (slash != std::string::npos) hp = hp.substr(0, slash);
+            std::string ip = hp;
+            int port = 8000;
+            size_t colon = hp.rfind(':');
+            if (colon != std::string::npos) {
+                ip = hp.substr(0, colon);
+                port = std::atoi(hp.substr(colon + 1).c_str());
+                if (port <= 0) port = 8000;
+            }
+            if (ip.empty() || !probeTcpOpen(ip, port, Settings::remoteSyncProbeMs())) continue;
+            MdnsOhnxResult e{};
+            std::snprintf(e.instance, sizeof(e.instance), "%s", url.c_str());
+            std::snprintf(e.ip, sizeof(e.ip), "%s", ip.c_str());
+            e.port = port;
+            known.push_back(e);
+        }
+        DebugLog::line("settings: editUpdateUrlSmart storico con porta aperta=%d",
+                       (int)known.size());
+        if (!known.empty()) {
+            int pick = 0;
+            if (known.size() > 1) {
+                pick = pickSyncHub(known);
+                if (pick < 0) return; // annullato
+            }
+            std::string url = "http://" + std::string(known[(size_t)pick].ip) +
+                              ":" + std::to_string(known[(size_t)pick].port);
+            if (writeUpdateCfgUrl(basePath_, url)) {
+                Settings::noteUpdateUrlOk(url);
+                DebugLog::line("settings: update url da storico -> %s", url.c_str());
+                showMessageAndWait(i18n::get(StrKey::SetEditUrlHdr), url);
+            }
+            return;
+        }
+    }
+
     // Nessun server mDNS trovato: su Switch ripiega su swkbd (comunque
-    // disponibile), su R36S avvisa esplicitamente invece del no-op muto di
-    // prima -- beginTextInput(EditUpdateUrl) resta il fallback identico.
-    // Il messaggio spiega il contesto su entrambe (prima su Switch la
-    // tastiera si apriva senza dire perche').
+    // disponibile), su R36S editor IP/porta col D-pad (niente tastiera).
     DebugLog::line("settings: editUpdateUrlSmart, nessun server mDNS, fallback tastiera");
     showMessageAndWait(i18n::get(StrKey::SetEditUrlHdr), i18n::get(StrKey::UpdateNoMdns));
 #ifdef OH_LINUX
+    {
+        std::string def = customUrlAny(basePath_);
+        if (def.empty()) {
+            // Ultima spiaggia: storico URL che hanno funzionato.
+            std::string hist = Settings::updateUrlHist();
+            size_t bar = hist.find('|');
+            def = (bar == std::string::npos) ? hist : hist.substr(0, bar);
+        }
+        std::string ip;
+        int port = 8000;
+        if (promptIpPort(def, port, ip, port) && !ip.empty()) {
+            std::string url = "http://" + ip + ":" + std::to_string(port);
+            if (writeUpdateCfgUrl(basePath_, url)) {
+                Settings::noteUpdateUrlOk(url);
+                DebugLog::line("settings: update url da pad -> %s", url.c_str());
+                showMessageAndWait(i18n::get(StrKey::SetEditUrlHdr), url);
+            } else {
+                DebugLog::line("settings: update url, SCRITTURA FALLITA: %supdate.cfg", basePath_.c_str());
+                showMessageAndWait(i18n::get(StrKey::SetEditUrlHdr),
+                                   std::string("SCRITTURA FALLITA:\n") + basePath_ + "update.cfg");
+            }
+        }
+    }
     return;
 #endif
     beginTextInput(TextInputPurpose::EditUpdateUrl);
+}
+
+// Editor IP/porta col D-pad per R36S (niente tastiera virtuale): 4 ottetti
+// + porta. Su/giù = valore (con repeat e wrap 0-255, porta clamp 1-65535),
+// sinistra/destra = campo, L/R = +/-10 (porta +/-100), A = conferma,
+// B = annulla. Ritorna false se annullato (out invariati).
+bool UI::promptIpPort(const std::string& defIp, int defPort,
+                      std::string& outIp, int& outPort) {
+    if (!renderer_) return false;
+    markDirty();
+    int v[5] = {192, 168, 4, 1, 8000};
+    {
+        std::string ip = defIp;
+        int dp = defPort;
+        // Accetta anche URL completi ("http://ip:porta/...", da update.cfg).
+        const std::string proto = "http://";
+        if (ip.rfind(proto, 0) == 0) ip = ip.substr(proto.size());
+        size_t slash = ip.find('/');
+        if (slash != std::string::npos) ip = ip.substr(0, slash);
+        size_t colon = ip.rfind(':');
+        // "ip:porta" solo se dopo i ':' c'e' un numero (occhio agli IPv6, mai
+        // usati qui ma non si sa mai: prendi l'ultimo ':' solo se numerico).
+        if (colon != std::string::npos) {
+            int p = std::atoi(ip.c_str() + colon + 1);
+            if (p > 0) {
+                dp = p;
+                ip = ip.substr(0, colon);
+            }
+        }
+        int a, b, c, d;
+        if (std::sscanf(ip.c_str(), "%d.%d.%d.%d", &a, &b, &c, &d) == 4) {
+            auto cl = [](int x) { return x < 0 ? 0 : (x > 255 ? 255 : x); };
+            v[0] = cl(a);
+            v[1] = cl(b);
+            v[2] = cl(c);
+            v[3] = cl(d);
+        }
+        if (dp >= 1 && dp <= 65535) v[4] = dp;
+    }
+    const int POP_W = 560, POP_H = 250;
+    int popX, popY;
+    int field = 0;
+    int result = -2; // -1 annulla, 1 conferma
+    int heldDir = 0; // -1 giù, +1 su, 0 fermo
+    uint32_t lastTick = 0;
+    bool firstRepeat = true;
+    auto applyStep = [&](int dir, int big) {
+        if (field < 4) {
+            int step = big ? 10 : 1;
+            v[field] = (v[field] + dir * step + 256 * 10) % 256;
+        } else {
+            int step = big ? 100 : 1;
+            v[field] += dir * step;
+            if (v[field] < 1) v[field] = 1;
+            if (v[field] > 65535) v[field] = 65535;
+        }
+        markDirty();
+    };
+    while (result == -2) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_QUIT) result = -1;
+            if (event.type == SDL_CONTROLLERBUTTONDOWN) {
+                markDirty();
+                switch (event.cbutton.button) {
+                    case SDL_CONTROLLER_BUTTON_DPAD_UP:
+                        applyStep(1, false);
+                        heldDir = 1;
+                        firstRepeat = true;
+                        lastTick = SDL_GetTicks();
+                        break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+                        applyStep(-1, false);
+                        heldDir = -1;
+                        firstRepeat = true;
+                        lastTick = SDL_GetTicks();
+                        break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
+                        field = (field + 5 - 1) % 5;
+                        heldDir = 0;
+                        break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+                        field = (field + 1) % 5;
+                        heldDir = 0;
+                        break;
+                    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
+                        applyStep(-1, true);
+                        break;
+                    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
+                        applyStep(1, true);
+                        break;
+                    case SDL_CONTROLLER_BUTTON_B: // Switch A = conferma
+                        result = 1;
+                        break;
+                    case SDL_CONTROLLER_BUTTON_A: // Switch B = annulla
+                        result = -1;
+                        break;
+                }
+            } else if (event.type == SDL_CONTROLLERBUTTONUP) {
+                if ((event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_UP && heldDir > 0) ||
+                    (event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_DOWN && heldDir < 0))
+                    heldDir = 0;
+            } else if (event.type == SDL_CONTROLLERAXISMOTION) {
+                if (event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY) {
+                    if (event.caxis.value < -12000 && heldDir == 0) {
+                        applyStep(1, false);
+                        heldDir = 1;
+                        firstRepeat = true;
+                        lastTick = SDL_GetTicks();
+                    } else if (event.caxis.value > 12000 && heldDir == 0) {
+                        applyStep(-1, false);
+                        heldDir = -1;
+                        firstRepeat = true;
+                        lastTick = SDL_GetTicks();
+                    } else if (event.caxis.value > -8000 && event.caxis.value < 8000) {
+                        heldDir = 0;
+                    }
+                } else if (event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX) {
+                    static uint32_t lastStickX = 0;
+                    uint32_t now = SDL_GetTicks();
+                    if (now - lastStickX > 180) {
+                        if (event.caxis.value < -12000) {
+                            field = (field + 5 - 1) % 5;
+                            lastStickX = now;
+                            markDirty();
+                        } else if (event.caxis.value > 12000) {
+                            field = (field + 1) % 5;
+                            lastStickX = now;
+                            markDirty();
+                        }
+                    }
+                }
+            }
+        }
+        // Repeat su/giù tenuto premuto.
+        if (heldDir != 0) {
+            uint32_t now = SDL_GetTicks();
+            uint32_t delay = firstRepeat ? 400 : 70;
+            if (now - lastTick >= delay) {
+                applyStep(heldDir, false);
+                lastTick = now;
+                firstRepeat = false;
+            }
+        }
+
+        dimScreen();
+        popupFrame(POP_W, POP_H, i18n::get(StrKey::IpEditorTitle), popX, popY);
+        const int boxH = 56;
+        const int rowY = popY + 92;
+        int widths[5] = {64, 64, 64, 64, 104};
+        int totalW = widths[0] + widths[1] + widths[2] + widths[3] + widths[4] + 3 * 22 + 28;
+        int x = popX + (POP_W - totalW) / 2;
+        for (int i = 0; i < 5; i++) {
+            if (i == field) {
+                drawRoundRect(x, rowY, widths[i], boxH, 8, T().menuHighlight);
+                drawRoundRectOutline(x, rowY, widths[i], boxH, 8, T().cursor, 2);
+            } else {
+                drawRoundRect(x, rowY, widths[i], boxH, 8, T().panelBg);
+                drawRoundRectOutline(x, rowY, widths[i], boxH, 8, T().textDim, 1);
+            }
+            char buf[8];
+            std::snprintf(buf, sizeof(buf), "%d", v[i]);
+            drawTextCentered(buf, x + widths[i] / 2, rowY + (boxH - 4) / 2,
+                             i == field ? T().text : T().textDim, font_);
+            x += widths[i];
+            if (i < 3) {
+                drawText(".", x + 4, rowY + 10, T().textDim, font_);
+                x += 22;
+            } else if (i == 3) {
+                drawText(":", x + 6, rowY + 10, T().textDim, font_);
+                x += 28;
+            }
+        }
+        drawHintLineCentered(i18n::get(StrKey::IpEditorHint), popX + POP_W / 2,
+                             popY + POP_H - 20, T().textDim);
+        SDL_RenderPresent(renderer_);
+        SDL_Delay(16);
+    }
+    markDirty();
+    if (result != 1) return false;
+    char ip[32];
+    std::snprintf(ip, sizeof(ip), "%d.%d.%d.%d", v[0], v[1], v[2], v[3]);
+    outIp = ip;
+    outPort = v[4];
+    DebugLog::line("settings: ip editor -> %s:%d", outIp.c_str(), outPort);
+    return true;
 }
 
 // Impostazioni -> Sviluppatore -> Ricerca dispositivi (stage 1): prova
@@ -1288,11 +1551,25 @@ void UI::settingsRowActivate(int cat, int row, int dir, bool& running) {
             if (writeUpdateCfgKey(basePath_, "auto", next))
                 DebugLog::line("settings: auto=%s", next.c_str());
         } else if (row == 2) {
-            if (!DebugLog::enabled()) return; // solo display senza debug
             // Switch GitHub <-> custom senza ridigitare: se non esiste alcun
-            // file, apre direttamente l'edit per crearlo.
+            // file, apre direttamente l'edit per crearlo. NESSUN gate debug:
+            // il custom serve anche all'utente normale (server locale).
+            // (Il gate debug resta solo sulla riga Modifica qui sotto.)
             std::string cfg, off;
             findUpdateCfgFiles(basePath_, cfg, off);
+            // Se NON esiste nessuna URL da nessuna parte (né attivo né .off),
+            // il toggle rinominerebbe file vuoti senza cambiare niente
+            // (valore sempre "GitHub", check sempre su GitHub): meglio aprire
+            // subito l'edit (mDNS -> storico -> IP col pad su R36S).
+            {
+                bool hasUrl = (!cfg.empty() && fileHasKey(cfg, "url")) ||
+                              (!off.empty() && fileHasKey(off, "url"));
+                if (!hasUrl) {
+                    DebugLog::line("settings: sorgente, nessuna url salvata -> apro edit");
+                    editUpdateUrlSmart();
+                    return;
+                }
+            }
             if (cfg.empty() && off.empty()) {
                 editUpdateUrlSmart();
             } else if (!cfg.empty()) {
@@ -1353,7 +1630,20 @@ void UI::settingsRowActivate(int cat, int row, int dir, bool& running) {
             DebugLog::line("settings: sync conn -> %s",
                            Settings::syncConnAuto() ? "auto" : "manuale");
         } else if (l == 2) {
+#ifdef OH_LINUX
+            // R36S: niente tastiera virtuale — IP/porta col D-pad.
+            {
+                std::string ip;
+                int port = 8321;
+                if (promptIpPort(Settings::remoteSyncHost(), port, ip, port) && !ip.empty()) {
+                    std::string hh = ip + ":" + std::to_string(port);
+                    Settings::setRemoteSyncHost(hh);
+                    DebugLog::line("settings: sync host (pad) -> %s", hh.c_str());
+                }
+            }
+#else
             beginTextInput(TextInputPurpose::EditSyncHost);
+#endif
         } else if (l == 3) {
             beginTextInput(TextInputPurpose::EditSyncUser);
         } else if (l == 4) {
@@ -1441,6 +1731,17 @@ void UI::settingsRowActivate(int cat, int row, int dir, bool& running) {
             Settings::setRemoteSyncHost("");
             showMessageAndWait(i18n::get(StrKey::DevForgetTitle),
                                i18n::get(StrKey::DevForgetDone));
+        } else if (tag == DevRow::ExtractWp) {
+            // Estrae gli sfondi veri dalle ROM Gen3 presenti e li installa
+            // in <base>/wallpapers/ (usati come sfondi Home da li' in poi).
+            int nRoms = 0;
+            int nWp = extractRomWallpapers(nRoms);
+            if (nWp > 0)
+                showMessageAndWait(i18n::get(StrKey::ExtractWpTitle),
+                    i18n::fmt(StrKey::ExtractWpDone, std::to_string(nWp), std::to_string(nRoms)));
+            else
+                showMessageAndWait(i18n::get(StrKey::ExtractWpTitle),
+                    i18n::get(StrKey::ExtractWpNone));
         } else if (tag == DevRow::ProbeTimeout) {
             // Slider 50-800 step 50 (stesso schema dello zoom).
             int v = Settings::remoteSyncProbeMs() + dir * 50;

@@ -38,8 +38,9 @@ int mdnsQueryOhnx(MdnsOhnxResult* out, int maxOut, int timeoutMs,
                   const bool* cancel);
 
 // Doppio giro condiviso: la prima query multicast a freddo si perde spesso
-// (join/ARP). Il secondo giro costa timeoutMs solo se il primo e' vuoto e
-// non e' stato annullato. Stessa semantica di mdnsQueryOhnx.
+// (join/ARP). I giri dopo il primo costano timeoutMs solo se i precedenti
+// sono vuoti e non annullati (fino a 3 tentativi su wifi instabile).
+// Stessa semantica di mdnsQueryOhnx.
 int mdnsQueryOhnxRetry(MdnsOhnxResult* out, int maxOut, int timeoutMs,
                        const bool* cancel);
 

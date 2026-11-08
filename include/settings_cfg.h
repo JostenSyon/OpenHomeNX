@@ -80,6 +80,8 @@ bool showRomsWithoutSave(); // Sviluppatore -> Mostra ROM senza save
 void setShowRomsWithoutSave(bool v);
 bool searchOtherLocalBanks(); // Sviluppatore -> Cerca altre banche locali (default OFF)
 void setSearchOtherLocalBanks(bool v);
+std::string updateUrlHist(); // storico URL update funzionanti ("a|b|...", max 5)
+void noteUpdateUrlOk(const std::string& url); // in testa, dedup, max 5
 bool extBankWrite(); // Dati -> Banche esterne scrivibili (default OFF = sola lettura)
 void setExtBankWrite(bool v);
 bool showFrlgRoms(); // Sviluppatore -> Versioni ROM di FRLG: default OFF (nascoste se nativa)
