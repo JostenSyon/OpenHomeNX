@@ -18,7 +18,7 @@
 #   GET  /api/resources/<path>/       (X-Auth) -> stesso JSON di /ohnx/list
 #   GET  /api/raw/<path>              (X-Auth) -> bytes
 #   POST /api/resources/<path>?override=true (X-Auth) -> scrittura
-import argparse, datetime, json, os, secrets, sys, time, urllib.parse
+import argparse, datetime, json, os, secrets, sys, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PASSWORD = os.environ.get("OHNX_PASSWORD", "ark")
@@ -358,7 +358,6 @@ def main():
     if a.compat_port:
         try:
             compat = ThreadingHTTPServer(("0.0.0.0", a.compat_port), Hub)
-            import threading
             threading.Thread(target=compat.serve_forever, daemon=True).start()
             print("ohnx hub: shim filebrowser su porta %d" % a.compat_port, flush=True)
         except (OSError, PermissionError) as e:
@@ -412,30 +411,77 @@ def main():
         # vedi UI::editUpdateUrlSmart / firstUpdateServerUrl) confronta con
         # substring, non uguaglianza, apposta per reggere piu' ruoli qui.
         role = "hub,update" if a.dist else "hub"
-        svc = ServiceInfo(
-            "_ohnx-sync._tcp.local.",
-            "OHNX-Hub-%s._ohnx-sync._tcp.local." % host0,
-            addresses=[socket.inet_aton(lip)] if lip else None,
-            port=a.port,
-            properties={"v": "1", "api": "/ohnx",
-                        "fb": "1" if a.compat_port else "0",
-                        "role": role, "uuid": hubUuid,
-                        "dev": host0},
-            # server dal nome pubblicato (host0), non dall'hostname reale:
-            # con OHNX_HUB_NAME i due divergerebbero.
-            server=host0 + ".local.",
-        )
+        # ServiceInfo ricreata a ogni publish: il watchdog (cambio IP) ne
+        # costruisce una nuova con l'IP corrente, non riusa quella gia'
+        # registrata (stato interno di zeroconf).
+        def make_svc(ip):
+            return ServiceInfo(
+                "_ohnx-sync._tcp.local.",
+                "OHNX-Hub-%s._ohnx-sync._tcp.local." % host0,
+                addresses=[socket.inet_aton(ip)] if ip else None,
+                port=a.port,
+                properties={"v": "1", "api": "/ohnx",
+                            "fb": "1" if a.compat_port else "0",
+                            "role": role, "uuid": hubUuid,
+                            "dev": host0},
+                # server dal nome pubblicato (host0), non dall'hostname reale:
+                # con OHNX_HUB_NAME i due divergerebbero.
+                server=host0 + ".local.",
+            )
         zc = Zeroconf()
-        zc.register_service(svc)
+        svc = [make_svc(lip)]
+        zc.register_service(svc[0])
+        # zeroconf rinomina da solo a fronte di conflitto (record stale ancora
+        # in cache: "...-2", "-3"). Il device dal 2026-11-08 accetta il
+        # suffisso "-N", MA qui lo dichiariamo: e' la firma di "un vecchio
+        # hub e' stato ucciso senza unregister" e il nome esatto tornera'
+        # disponibile solo a scadenza TTL.
+        effective = svc[0].name.split("._ohnx-sync")[0]
+        if effective != "OHNX-Hub-%s" % host0:
+            print("ATTENZIONE: 'OHNX-Hub-%s' occupato da record stale, publish"
+                  " come '%s'. Il nome esatto torna libero a scadenza TTL."
+                  % (host0, effective), flush=True)
+        # Watchdog mDNS: se l'IP LAN cambia (DHCP ballerino, cambio rete),
+        # l'annuncio resta sull'IP vecchio finche' il processo vive -> il
+        # device non trova piu' l'hub finche' non si riavvia a mano. Qui:
+        # re-annuncio automatico.
+        published = [lip]
+        stop = threading.Event()
+        def mdns_watchdog():
+            while not stop.wait(60):
+                try:
+                    cur = _lan_ip()
+                except Exception:
+                    continue
+                if not cur or cur == published[0]:
+                    continue
+                print("ohnx hub: IP LAN cambiato %s -> %s, riannuncio mDNS"
+                      % (published[0], cur), flush=True)
+                try:
+                    zc.unregister_service(svc[0])
+                except Exception:
+                    pass
+                time.sleep(2)
+                fresh = make_svc(cur)
+                try:
+                    zc.register_service(fresh)
+                    svc[0] = fresh
+                    published[0] = cur
+                    print("ohnx hub: riannunciato su %s (istanza %s)"
+                          % (cur, fresh.name.split("._ohnx-sync")[0]), flush=True)
+                except Exception as e:
+                    print("ohnx hub: re-publish fallito (%s: %s)"
+                          % (type(e).__name__, e), flush=True)
+        threading.Thread(target=mdns_watchdog, daemon=True).start()
         print("ohnx hub: mDNS _ohnx-sync._tcp pubblicato (v=1 api=/ohnx fb=%s role=%s)"
               % ("1" if a.compat_port else "0", role), flush=True)
         print("=" * 60, flush=True)
-        print("ohnx hub PRONTO: %s:%d  (istanza OHNX-Hub-%s)" % (lip or "?", a.port, host0),
+        print("ohnx hub PRONTO: %s:%d  (istanza %s)" % (lip or "?", a.port, effective),
               flush=True)
         print("Sul dispositivo: Impostazioni > Sincronizzazione > cerca hub.", flush=True)
-        print("Non compare? mDNS/multicast bloccato: usa network_mode host su Linux.",
-              flush=True)
+        print("Non compare? mDNS/multicast bloccato: usa network_mode host su Linux.", flush=True)
         print("=" * 60, flush=True)
+
     except ImportError:
         print("ohnx hub: zeroconf assente, nessun publish mDNS", flush=True)
     except Exception as e:

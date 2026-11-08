@@ -1314,6 +1314,26 @@ bool autoFileReadable(const std::string& p) {
     return true;
 }
 
+// Match istanza mDNS: esatto, oppure announced inizia con il nome salvato
+// con suffisso "-N" (N cifre). zeroconf rinomina automaticamente su conflitto
+// con record stale in cache (hub ucciso senza unregister: i record restano
+// in cache finche' non scade il TTL, e ogni riavvio dell'hub sposta il nome
+// a "-2", "-3"...). Senza questo fallback l'associazione per nome diventa
+// una bomba a orologeria: salvato il nome esatto, l'hub torna "non trovato"
+// a ogni conflitto.
+bool instanceMatches(const char* announced, const std::string& saved) {
+    if (!announced || saved.empty()) return false;
+    std::string a(announced);
+    if (a == saved) return true;
+    if (a.size() <= saved.size() || a.compare(0, saved.size(), saved) != 0)
+        return false;
+    std::string suffix = a.substr(saved.size());
+    if (suffix.size() < 2 || suffix[0] != '-') return false;
+    for (size_t k = 1; k < suffix.size(); k++)
+        if (suffix[k] < '0' || suffix[k] > '9') return false;
+    return true;
+}
+
 void remoteSyncAutoBootMain(void*) {
     for (int i = 0; i < 23; i++) {
         if (std::strcmp(updateNetLinkStr(), "OFF") != 0)
@@ -1334,7 +1354,7 @@ void remoteSyncAutoBootMain(void*) {
             n = mdnsQueryOhnx(found, MDNS_MAX_RESULTS, 2500, nullptr);
         }
         for (int i = 0; i < n; i++) {
-            if (found[i].instance == s_autoInstance) {
+            if (instanceMatches(found[i].instance, s_autoInstance)) {
                 ip = found[i].ip;
                 role = found[i].role;
                 port = found[i].port;
