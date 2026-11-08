@@ -1,5 +1,6 @@
 #include "import_paths.h"
 #include "path_utils.h"
+#include "retroarch_cfg.h"
 #include <fstream>
 #include <sys/stat.h>
 
@@ -49,6 +50,19 @@ std::vector<ImportPathEntry> loadImportPaths(const std::string& basePath) {
                 if (e.path == d) { present = true; break; }
             if (!present)
                 out.push_back({d, true});
+        }
+        // Savefile_directory di RetroArch se impostata (retroarch.cfg):
+        // vuota = dir ROM (niente da aggiungere). Senza trailing '/' per
+        // coerenza con le altre (scanDir lo aggiunge).
+        std::string raDir = retroarchSaveDir();
+        if (!raDir.empty()) {
+            std::string noSlash = raDir;
+            while (noSlash.size() > 1 && noSlash.back() == '/') noSlash.pop_back();
+            bool present = false;
+            for (const auto& e : out)
+                if (e.path == noSlash || e.path == raDir) { present = true; break; }
+            if (!present)
+                out.push_back({noSlash, true});
         }
     }
 #endif

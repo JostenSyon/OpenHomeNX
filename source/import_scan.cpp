@@ -308,7 +308,8 @@ bool detect3DSVersion(const std::string& full, GameType& outType) {
     return false;
 }
 
-void scanDir(const std::string& dir, std::vector<ImportedGame>& out, std::set<std::string>& claimed) {
+void scanDir(const std::string& dir, std::vector<ImportedGame>& out, std::set<std::string>& claimed,
+             int depth = 0) {
     DIR* d = opendir(dir.c_str());
     if (!d) {
         DebugLog::line("import scan: %s -> opendir failed (errno=%d)", dir.c_str(), errno);
@@ -328,6 +329,7 @@ void scanDir(const std::string& dir, std::vector<ImportedGame>& out, std::set<st
         return true;
     };
     int filesSeen = 0, regularFiles = 0, gbaSized = 0, matched = 0;
+    std::vector<std::string> subdirs; // ricorsione dopo il loop (max depth 2)
     struct dirent* entry;
     while ((entry = readdir(d)) != nullptr) {
         if (entry->d_name[0] == '.')
@@ -339,7 +341,20 @@ void scanDir(const std::string& dir, std::vector<ImportedGame>& out, std::set<st
         full += entry->d_name;
 
         struct stat st;
-        if (stat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+        if (stat(full.c_str(), &st) != 0)
+            continue;
+        if (S_ISDIR(st.st_mode)) {
+            // Sottocartelle un livello (RetroArch "ordina per core" crea
+            // saves/gba, ...): niente symlink (escape) e max depth 2 per non
+            // passeggiare interi alberi (/roms ha anche images/, bios/, ...).
+            if (depth < 2) {
+                struct stat lst;
+                if (lstat(full.c_str(), &lst) == 0 && !S_ISLNK(lst.st_mode))
+                    subdirs.push_back(full);
+            }
+            continue;
+        }
+        if (!S_ISREG(st.st_mode))
             continue;
         regularFiles++;
 
@@ -436,6 +451,7 @@ void scanDir(const std::string& dir, std::vector<ImportedGame>& out, std::set<st
     closedir(d);
     DebugLog::line("import scan: %s -> %d entr(y/ies), %d file(s), %d GBA-sized, %d matched",
                     dir.c_str(), filesSeen, regularFiles, gbaSized, matched);
+    for (const auto& sub : subdirs) scanDir(sub, out, claimed, depth + 1);
 }
 
 // RomInfo::detect()'s Info.game ("emerald", "firered", ...) -> GameType.

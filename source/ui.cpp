@@ -8,6 +8,7 @@
 #include "debug_log.h"
 #include "autoupdate.h"
 #include "remote_sync.h"
+#include "save_filesync.h"
 #include "settings_cfg.h"
 #include "update_net.h"
 #include "rominfo.h"
@@ -1218,6 +1219,10 @@ void UI::run(const std::string& basePath, const std::string& savePath) {
         // availableGames_ come ogni altro import.
         applyFavoritesOrder();
 #ifdef OH_LINUX
+        // Save accanto alle ROM <-> dir RetroArch (solo copia, vedi
+        // save_filesync.h): prima dell'import, cosi' scan e telefono vedono
+        // lo stato specchiato, non quello pre-copia.
+        syncRomsSavesToRetroarch();
         DebugLog::line("r36s: fillPresentGames dopo import=%zu", availableGames_.size());
 #endif
     };
