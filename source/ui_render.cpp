@@ -1,4 +1,6 @@
 #include "ui.h"
+#include "emulator.h"
+#include <dirent.h>
 #include "ui_util.h"
 #include "i18n.h"
 #include "crypto_engine.h"
@@ -107,6 +109,11 @@ void UI::freeSprites() {
             SDL_DestroyTexture(tex);
     }
     buttonGlyphCache_.clear();
+    for (auto& [k, tex] : romWpTex_) {
+        if (tex) SDL_DestroyTexture(tex);
+    }
+    romWpTex_.clear();
+    romWpScan_.clear();
     if (boxBgTex_[0]) { SDL_DestroyTexture(boxBgTex_[0]); boxBgTex_[0] = nullptr; }
     if (boxBgTex_[1]) { SDL_DestroyTexture(boxBgTex_[1]); boxBgTex_[1] = nullptr; }
     boxBgKey_[0] = BoxBgKey{};
@@ -193,6 +200,360 @@ SDL_Texture* UI::getWallpaperTile(int idx) {
     SDL_Texture* tex = IMG_LoadTexture(renderer_, path.c_str());
     if (tex) SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
     wallpaperTileCache_[idx] = tex;
+    return tex;
+}
+
+// Sfondi installati (wallpapers/*.png da Estrai sfondi): nomi ordinati.
+// Cache invalidata a ogni estrazione.
+const std::vector<std::string>& UI::installedWallpapers() {
+    if (wpListDirty_) {
+        wpListDirty_ = false;
+        wpList_.clear();
+        DIR* d = opendir((basePath_ + "wallpapers/").c_str());
+        if (d) {
+            struct dirent* e;
+            while ((e = readdir(d)) != nullptr) {
+                std::string n = e->d_name;
+                if (n.size() > 4 && n.substr(n.size() - 4) == ".png") wpList_.push_back(n);
+            }
+            closedir(d);
+            std::sort(wpList_.begin(), wpList_.end());
+        }
+    }
+    return wpList_;
+}
+
+SDL_Texture* UI::installedWallpaperTex(int listIdx) {
+    const auto& all = installedWallpapers();
+    if (listIdx < 0 || listIdx >= (int)all.size() || !renderer_) return nullptr;
+    std::string key = "file#" + all[(size_t)listIdx];
+    auto it = romWpTex_.find(key);
+    if (it != romWpTex_.end()) return it->second;
+    SDL_Texture* tex =
+        IMG_LoadTexture(renderer_, (basePath_ + "wallpapers/" + all[(size_t)listIdx]).c_str());
+    if (!tex) return nullptr;
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    romWpTex_[key] = tex;
+    return tex;
+}
+
+// Picker sfondi (overview, Y): riga 0 = Auto (255), poi un'installato per
+// riga con miniatura. -1 annulla.
+int UI::pickWallpaper(int current) {
+    if (!renderer_) return -1;
+    markDirty();
+    // Miniature condivise con la cache romWpTex_ (NON distruggere qui).
+    const auto& all = installedWallpapers();
+    const int nRows = 1 + (int)all.size();
+    std::vector<SDL_Texture*> thumbs((size_t)nRows, nullptr);
+    for (size_t i = 1; i < thumbs.size(); i++) {
+        SDL_Texture* t = installedWallpaperTex((int)i - 1);
+        thumbs[i] = t; // condivisa con la cache, NON distruggere qui
+    }
+    int sel = 0;
+    // Preseleziona il corrente (255 = riga Auto).
+    if (current == 255) {
+        sel = 0;
+    } else if (current >= 16) {
+        sel = current - 16 + 1;
+        if (sel >= nRows) sel = 0;
+    } else if (current > 0) {
+        sel = 0; // builtin: torna ad Auto come punto di partenza
+    }
+    int result = -2;
+#ifdef OH_LINUX
+    const int POP_W = 560, POP_H = 400, ROW_H = 44;
+#else
+    const int POP_W = 640, POP_H = 440, ROW_H = 48;
+#endif
+    const int VIS = 6;
+    int popX, popY;
+    uint32_t lastStickMs = 0;
+    while (result == -2) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_QUIT) result = -1;
+            if (event.type == SDL_CONTROLLERBUTTONDOWN) {
+                markDirty();
+                if (event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_UP)
+                    sel = (sel - 1 + nRows) % nRows;
+                else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_DOWN)
+                    sel = (sel + 1) % nRows;
+                else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_B)
+                    result = (sel == 0) ? 255 : (15 + sel);
+                else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_A)
+                    result = -1;
+            } else if (event.type == SDL_CONTROLLERAXISMOTION) {
+                if (event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY) {
+                    uint32_t now = SDL_GetTicks();
+                    if (now - lastStickMs > 180) {
+                        if (event.caxis.value < -12000) {
+                            sel = (sel - 1 + nRows) % nRows;
+                            lastStickMs = now;
+                        } else if (event.caxis.value > 12000) {
+                            sel = (sel + 1) % nRows;
+                            lastStickMs = now;
+                        }
+                        markDirty();
+                    }
+                }
+            }
+        }
+        dimScreen();
+        popupFrame(POP_W, POP_H, i18n::get(StrKey::WpPickerTitle), popX, popY);
+        int n = nRows;
+        int vis = std::min(n, VIS);
+        int start = std::clamp(sel - VIS / 2, 0, n - VIS);
+        if (start < 0) start = 0;
+        int listY = popY + 56;
+        for (int i = 0; i < vis; i++) {
+            int idx = start + i;
+            if (idx >= n) break;
+            int rowY = listY + i * ROW_H;
+            if (idx == sel) {
+                drawRoundRect(popX + 12, rowY, POP_W - 24, ROW_H - 6, 8, T().menuHighlight);
+                drawRoundRectOutline(popX + 12, rowY, POP_W - 24, ROW_H - 6, 8, T().cursor, 2);
+            }
+            if (idx == 0) {
+                drawText("Auto", popX + 28, rowY + 10, T().text, font_);
+            } else {
+                SDL_Texture* th = thumbs[(size_t)idx];
+                const int tw = 64, thh = 40;
+                if (th) {
+                    SDL_Rect dst = {popX + 20, rowY + (ROW_H - 6 - thh) / 2, tw, thh};
+                    SDL_RenderCopy(renderer_, th, nullptr, &dst);
+                }
+                std::string nm = all[(size_t)idx - 1];
+                if (nm.size() > 4 && nm.substr(nm.size() - 4) == ".png")
+                    nm = nm.substr(0, nm.size() - 4);
+                drawText(nm, popX + 96, rowY + 10, T().text, font_);
+            }
+        }
+        drawHintLineCentered(i18n::get(StrKey::ASelectBCancel), popX + POP_W / 2,
+                             popY + POP_H - 20, T().textDim);
+        SDL_RenderPresent(renderer_);
+        SDL_Delay(16);
+    }
+    markDirty();
+    return result;
+}
+std::string UI::findRomForWallpaper(GameType gameType) const {
+    // Catena di proxy: se la ROM del gioco manca o non e' Gen3, prova un
+    // gioco Gen3 equivalente che condivide lo stesso metodo di estrazione
+    // (RS: Rubino/Zaffiro; tabelle: Rosso Fuoco/Verde Foglia; Emerald e'
+    // il fallback universale per i giochi vecchi che non hanno sfondi ROM).
+    std::vector<GameType> candidates;
+    if (gameType == GameType::RUBY) candidates = {GameType::RUBY, GameType::SAPPHIRE};
+    else if (gameType == GameType::SAPPHIRE) candidates = {GameType::SAPPHIRE, GameType::RUBY};
+    else if (isFRLG(gameType)) {
+        if (frlgBase(gameType) == GameType::LG)
+            candidates = {GameType::LG, GameType::FR};
+        else
+            candidates = {GameType::FR, GameType::LG};
+    } else {
+        candidates = {GameType::EMERALD, GameType::RUBY, GameType::SAPPHIRE,
+                      GameType::FR, GameType::LG};
+    }
+    for (GameType cand : candidates) {
+        for (const auto& ig : importedGames_) {
+            if (!sameSaveGroup(ig.type, cand)) continue;
+            if (ig.hasSave) {
+                std::string rom = Emulator::findRomForSave(ig.filePath, ig.type);
+                if (!rom.empty()) return rom;
+            } else if (!ig.filePath.empty()) {
+                return ig.filePath;
+            }
+        }
+    }
+    return "";
+}
+
+// Codice gioco GBA (4 char a 0xAC): "" se illeggibile. Solo header, mai
+// tutta la ROM.
+static std::string romGameCode(const std::string& romPath) {
+    if (romPath.empty()) return "";
+    FILE* f = std::fopen(romPath.c_str(), "rb");
+    if (!f) return "";
+    char code[5] = {};
+    fseek(f, 0xAC, SEEK_SET);
+    size_t got = fread(code, 1, 4, f);
+    std::fclose(f);
+    if (got != 4) return "";
+    return std::string(code, 4);
+}
+
+static bool isGen3Code(const std::string& gc) {
+    // Codici ROM da 4 char (BPEI = Emerald IT): contano le prime 3.
+    std::string pre = gc.substr(0, 3);
+    return pre == "AXV" || pre == "AXP" || pre == "BPE" || pre == "BPR" || pre == "BPL" || pre == "BPG";
+}
+
+// Sviluppatore > Estrai sfondi: per ogni ROM Gen3 presente, installa i PNG
+// in basePath/wallpapers/<CODE>_<id>.png (via IMG_SavePNG). Da li' in poi
+// romWallpaperTex li preferisce alla scan live: niente piu' scan a ogni
+// boot, risultato ispezionabile a mano. Ritorna gli installati.
+int UI::extractRomWallpapers(int& outRoms) {
+    outRoms = 0;
+    if (!renderer_) return 0;
+    ensureDir((basePath_ + "wallpapers/").c_str());
+    std::vector<std::string> roms;
+    for (const auto& ig : importedGames_) {
+        std::string rom;
+        if (ig.hasSave) rom = Emulator::findRomForSave(ig.filePath, ig.type);
+        else if (!ig.filePath.empty()) rom = ig.filePath;
+        if (rom.empty()) continue;
+        if (std::find(roms.begin(), roms.end(), rom) != roms.end()) continue;
+        roms.push_back(rom);
+    }
+    showWorking(i18n::get(StrKey::ExtractWpTitle));
+    int doneWp = 0;
+    for (const auto& rom : roms) {
+        std::string gc = romGameCode(rom);
+        if (!isGen3Code(gc)) continue;
+        std::vector<uint8_t> bytes;
+        if (!readFileBytes(rom, bytes)) {
+            DebugLog::line("wallpaper: extract, illeggibile %s", rom.c_str());
+            continue;
+        }
+        std::string diag;
+        std::vector<GbaWallpaper> walls = gbaScanWallpapers(bytes.data(), bytes.size(), 16, &diag);
+        DebugLog::line("wallpaper: extract %s code=%s set=%d (%s)", rom.c_str(), gc.c_str(),
+                       (int)walls.size(), diag.c_str());
+        if (walls.empty()) continue;
+        int made = 0;
+        for (size_t id = 0; id < walls.size(); id++) {
+            std::vector<uint8_t> rgba;
+            if (!gbaRenderWallpaper(walls[id], rgba)) continue;
+            SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormatFrom(
+                rgba.data(), 160, 144, 32, 160 * 4, SDL_PIXELFORMAT_RGBA32);
+            if (!surf) continue;
+            std::string dst = basePath_ + "wallpapers/" + gc + "_" + std::to_string(id) + ".png";
+            if (IMG_SavePNG(surf, dst.c_str()) == 0) made++;
+            else DebugLog::line("wallpaper: extract, scrittura fallita %s", dst.c_str());
+            SDL_FreeSurface(surf);
+        }
+        if (made > 0) {
+            outRoms++;
+            doneWp += made;
+            // Pulisci PNG stantii dello stesso gioco (estrazioni vecchie con
+            // accoppiate sbagliate): se restano, le box con quegli id
+            // mostrano arte vecchia per sempre (visto dal vivo: rosa).
+            DIR* wd = opendir((basePath_ + "wallpapers/").c_str());
+            if (wd) {
+                struct dirent* we;
+                while ((we = readdir(wd)) != nullptr) {
+                    std::string n = we->d_name;
+                    if (n.size() > 4 && n.substr(n.size() - 4) == ".png" &&
+                        n.rfind(gc + "_", 0) == 0) {
+                        std::string full = basePath_ + "wallpapers/" + n;
+                        // Tieni solo gli id riscritti in questo giro: ricava
+                        // l'id dal nome e controlla contro walls.size().
+                        size_t us = n.find_last_of('_');
+                        size_t dt = n.find_last_of('.');
+                        int wid = -1;
+                        if (us != std::string::npos && dt != std::string::npos && dt > us)
+                            wid = std::atoi(n.substr(us + 1, dt - us - 1).c_str());
+                        if (wid < 0 || wid >= (int)walls.size()) {
+                            if (std::remove(full.c_str()) == 0)
+                                DebugLog::line("wallpaper: rimosso stantio %s", n.c_str());
+                        }
+                    }
+                }
+                closedir(wd);
+            }
+        }
+    }
+    // Invalida scan/texture/lista/sfondi-cotti: dalla prossima draw si usano
+    // gli installati (altrimenti i boxBgTex_ in cache mostrerebbero i vecchi).
+    romWpScan_.clear();
+    for (auto& kv : romWpTex_)
+        if (kv.second) SDL_DestroyTexture(kv.second);
+    romWpTex_.clear();
+    wpListDirty_ = true;
+    for (int s = 0; s < 2; s++) {
+        if (boxBgTex_[s]) {
+            SDL_DestroyTexture(boxBgTex_[s]);
+            boxBgTex_[s] = nullptr;
+        }
+        boxBgKey_[s] = BoxBgKey{};
+    }
+    markDirty();
+    return doneWp;
+}
+
+// Wallpaper veri dalla ROM Gen3 (una tantum per ROM, poi cache). Solo
+// codici noti (AXV/AXP/BPE/BPR/BPL/BPG): altre ROM non si scansionano
+// nemmeno. srcKey 0 = fallback procedurale.
+SDL_Texture* UI::romWallpaperTex(const std::string& romPath, int wallpaperId, int& srcKey) {
+    srcKey = 0;
+    if (!renderer_ || romPath.empty() || wallpaperId < 0) return nullptr;
+    // 1) Installati (Sviluppatore > Estrai sfondi): PNG gia' pronti, niente scan.
+    {
+        std::string gc = romGameCode(romPath);
+        if (!gc.empty()) {
+            std::string inst = basePath_ + "wallpapers/" + gc + "_" + std::to_string(wallpaperId) + ".png";
+            if (fileExists(inst)) {
+                std::string key = "inst#" + gc + "#" + std::to_string(wallpaperId);
+                auto it = romWpTex_.find(key);
+                if (it != romWpTex_.end()) {
+                    srcKey = (int)(std::hash<std::string>{}(key) & 0x7fffffff) | 1;
+                    return it->second;
+                }
+                SDL_Texture* tex = IMG_LoadTexture(renderer_, inst.c_str());
+                if (tex) {
+                    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+                    romWpTex_[key] = tex;
+                    srcKey = (int)(std::hash<std::string>{}(key) & 0x7fffffff) | 1;
+                    return tex;
+                }
+            }
+        }
+    }
+    RomWpScan& sc = romWpScan_[romPath];
+    if (!sc.done) {
+        sc.done = true;
+        std::vector<uint8_t> rom;
+        std::string diag = "non-letto";
+        if (readFileBytes(romPath, rom)) {
+            diag = "letto-ma-non-gen3";
+            std::string gc;
+            {
+                char code[5] = {};
+                if (rom.size() > 0xB0)
+                    for (int i = 0; i < 4; i++) code[i] = (char)rom[0xAC + i];
+                gc = code;
+            }
+            if (isGen3Code(gc)) {
+                sc.gameCode = gc;
+                sc.walls = gbaScanWallpapers(rom.data(), rom.size(), 16, &diag);
+                DebugLog::line("wallpaper: ROM %s code=%s set=%d (%s)", romPath.c_str(), gc.c_str(),
+                               (int)sc.walls.size(), diag.c_str());
+            } else {
+                diag = std::string("code-sconosciuto=") + (gc.empty() ? "(vuoto)" : gc);
+            }
+        }
+        if (sc.walls.empty())
+            DebugLog::line("wallpaper: nessun set in %s (%s), fallback", romPath.c_str(), diag.c_str());
+    }
+    if (sc.walls.empty()) return nullptr;
+    int id = wallpaperId % (int)sc.walls.size();
+    std::string key = romPath + "#" + std::to_string(id);
+    auto it = romWpTex_.find(key);
+    if (it != romWpTex_.end()) {
+        srcKey = (int)(std::hash<std::string>{}(key) & 0x7fffffff) | 1;
+        return it->second;
+    }
+    std::vector<uint8_t> rgba;
+    if (!gbaRenderWallpaper(sc.walls[(size_t)id], rgba)) return nullptr;
+    SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormatFrom(rgba.data(), 160, 144, 32, 160 * 4,
+                                                           SDL_PIXELFORMAT_RGBA32);
+    if (!surf) return nullptr;
+    SDL_Texture* tex = SDL_CreateTextureFromSurface(renderer_, surf);
+    SDL_FreeSurface(surf);
+    if (!tex) return nullptr;
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+    romWpTex_[key] = tex;
+    srcKey = (int)(std::hash<std::string>{}(key) & 0x7fffffff) | 1;
     return tex;
 }
 
@@ -866,25 +1227,41 @@ static void fillEllipseTilted(SDL_Renderer* renderer, int cx, int cy, int a, int
 // area. pattern e' 0..Bank::WALLPAPER_COUNT-1 (persistito per box lato
 // banca — vedi Bank::wallpaperFor — o box%WALLPAPER_COUNT lato save nativo,
 // mai persistito: cambiare il formato di ogni save family e' fuori scala).
-// Aspetto -> Stile box (debloat 2026-09-30, tre modi invece di uno forzato):
-// 0=Classico (piatto, tema, come pkHouse — nessuna texture, per chi non
-// vuole distrazioni), 1=Retro (tile ripetute stile GBA, vedi sotto),
-// 2=Galleria (stesso colore/gradiente derivato dalla copertina che usa il
-// pannello "vetro" della Galleria — gameAccentCache_, popolato in
-// ui_selectors.cpp, mai duplicato qui). gameType serve solo al modo 2.
-void UI::drawBoxBackground(int gridX, int gridY, int gridW, int gridH, int pattern, GameType gameType) {
+// Aspetto -> Stile box: 0=Classico (piatto, tema, come pkHouse), 1=Retro
+// (tile ripetute stile GBA), 2=Galleria (colore/gradiente dalla copertina),
+// 3=Home (default: pannello morbido + celle integrate, stile Pokemon HOME).
+void UI::drawBoxBackground(int gridX, int gridY, int gridW, int gridH, int pattern, GameType gameType,
+                           int cols, int rows, int cellOX, int cellOY) {
     int r = std::max(8, CELL_W / 5);
     int style = Settings::boxStyle();
     SDL_Color bg;
     SDL_Color accent{0, 0, 0, 255};
-    if (style == 2) {
+    // Wallpaper vero da ROM (solo stile Home): dietro le celle, con clip
+    // insettata. wpsrc entra nella chiave cache: cambio ROM/arte = re-render.
+    // Pattern >= 16 = installato N-16 (vedi pickWallpaper/L-R in overview).
+    SDL_Texture* romTex = nullptr;
+    int wpsrc = 0;
+    SDL_Texture* tileFallback = nullptr;
+    if (style == 1) {
+        if (pattern >= 16 && pattern < 255) {
+            romTex = installedWallpaperTex(pattern - 16);
+            if (romTex) wpsrc = pattern;
+        }
+        if (!romTex) {
+            std::string rom = findRomForWallpaper(gameType);
+            if (!rom.empty()) romTex = romWallpaperTex(rom, pattern, wpsrc);
+        }
+        // Fallback retro tile se nessuno sfondo ROM (proxy inclusi): evita
+        // box vuoti/piatti per giochi vecchi o ROM mancanti.
+        if (!romTex) tileFallback = getWallpaperTile(pattern % Bank::WALLPAPER_COUNT);
+        bg = T().slotFull;
+    } else if (style == 2) {
         auto acIt = gameAccentCache_.find(gameType);
         accent = (acIt != gameAccentCache_.end()) ? acIt->second : flatBgColorFor(gameType);
         bg = accent;
     } else {
         bg = T().slotFull;
     }
-
     // Corpo che disegna il fondo all'origine (ox,oy): riusato sia per il
     // render diretto che per la texture cache (con target impostato le
     // stesse chiamate finiscono nella texture).
@@ -893,42 +1270,101 @@ void UI::drawBoxBackground(int gridX, int gridY, int gridW, int gridH, int patte
             drawRoundRectGradientH(ox, oy, gridW, gridH, r, accent, SDL_Color{0, 0, 0, 255});
             return;
         }
-        drawRoundRect(ox, oy, gridW, gridH, r, bg);
-        if (style != 1) return;
-        // Tile a colori fissi (secondo batch, devtools/png_rgb/): niente
-        // color-mod — il colore e' gia' nel PNG, come nei giochi veri.
-        // Sempre ATTACCATE (seamless, mai un gap fra una ripetizione e
-        // l'altra: il tentativo con lo spazio tra le tile le rendeva
-        // incomprensibili, feedback diretto). Per renderle meno fitte si
-        // ingrandisce la tile stessa (meno ripetizioni sulla stessa
-        // area), non la si separa. Alpha ridotta parecchio (130 -> 70):
-        // ancora "ipnotiche"/distraenti a piena saturazione, la citta'
-        // in particolare (feedback diretto) — molto piu' appannate
-        // cosi', restano un wallpaper riconoscibile ma smorzato, mai in
-        // competizione visiva col contenuto del box.
-        SDL_Texture* tile = getWallpaperTile(pattern);
-        if (!tile) return;
-        SDL_SetTextureAlphaMod(tile, 70);
-        // Clip insettata di r: il pannello e' arrotondato ma il clip
-        // rect e' quadrato — senza inset le tile spuntavano dagli
-        // angoli oltre il contorno. La banda mostra il fondo base.
-        const int ix0 = ox + r, iy0 = oy + r;
-        const int ix1 = ox + gridW - r, iy1 = oy + gridH - r;
-        SDL_Rect clip = {ix0, iy0, ix1 - ix0, iy1 - iy0};
-        SDL_RenderSetClipRect(renderer_, &clip);
-        const int tileSize = 56; // 32px sorgente scalata su, meno ripetizioni
-        for (int py = iy0; py < iy1; py += tileSize) {
-            for (int px = ix0; px < ix1; px += tileSize) {
-                SDL_Rect dst = {px, py, tileSize, tileSize};
-                SDL_RenderCopy(renderer_, tile, nullptr, &dst);
+        if (style == 1) {
+            // HOME: pannello in gradiente morbido (schiarito sopra) + celle
+            // integrate — quadrati arrotondati con luce in alto, come HOME.
+            // Arte ROM (se estratta) dietro le celle, con clip insettata.
+            // Tutto statico: finisce nella cache, costo zero per frame.
+            drawRoundRectGradientH(ox, oy, gridW, gridH, r,
+                                   shadeColor(bg, -20), shadeColor(bg, -40));
+            if (romTex) {
+                // Maschera arrotondata: disegna la wallpaper riga per riga,
+                // ritagliando orizzontalmente secondo il raggio r. Nessun
+                // bordo bianco, nessuna banda, angoli perfettamente tondi.
+                SDL_Rect srcFull = {0, 24, 160, 120};
+                for (int y = 0; y < gridH; y++) {
+                    int x0 = 0, x1 = gridW;
+                    if (y < r) {
+                        int yy = r - y;
+                        int xx = (int)std::ceil(r - std::sqrt((double)r * r - (double)yy * yy));
+                        x0 = std::max(x0, xx);
+                    }
+                    if (y >= gridH - r) {
+                        int yy = y - (gridH - r);
+                        int xx = (int)std::ceil(r - std::sqrt((double)r * r - (double)yy * yy));
+                        x0 = std::max(x0, xx);
+                    }
+                    if (y < r) {
+                        int yy = r - y;
+                        int xx = (int)std::floor(gridW - r + std::sqrt((double)r * r - (double)yy * yy));
+                        x1 = std::min(x1, xx);
+                    }
+                    if (y >= gridH - r) {
+                        int yy = y - (gridH - r);
+                        int xx = (int)std::floor(gridW - r + std::sqrt((double)r * r - (double)yy * yy));
+                        x1 = std::min(x1, xx);
+                    }
+                    if (x1 <= x0) continue;
+                    int srcY = srcFull.y + (y * srcFull.h) / gridH;
+                    if (srcY > srcFull.y + srcFull.h - 1) srcY = srcFull.y + srcFull.h - 1;
+                    SDL_Rect s = {srcFull.x, srcY, srcFull.w, 1};
+                    SDL_Rect d = {ox + x0, oy + y, x1 - x0, 1};
+                    SDL_RenderCopy(renderer_, romTex, &s, &d);
+                }
+                // Niente celle cotte sopra l'arte vera: coprirebbero il
+                // wallpaper (erano i "quadrati" davanti ai box). Restano
+                // contorni dinamici + sprite (drawSlot) e cornice.
+                return;
             }
+            if (tileFallback) {
+                SDL_SetTextureAlphaMod(tileFallback, 70);
+                const int ix0 = ox + r, iy0 = oy + r;
+                const int ix1 = ox + gridW - r, iy1 = oy + gridH - r;
+                SDL_Rect clip = {ix0, iy0, ix1 - ix0, iy1 - iy0};
+                SDL_RenderSetClipRect(renderer_, &clip);
+                const int tileSize = 56;
+                for (int py = iy0; py < iy1; py += tileSize) {
+                    for (int px = ix0; px < ix1; px += tileSize) {
+                        SDL_Rect dst = {px, py, tileSize, tileSize};
+                        SDL_RenderCopy(renderer_, tileFallback, nullptr, &dst);
+                    }
+                }
+                SDL_RenderSetClipRect(renderer_, nullptr);
+                SDL_SetTextureAlphaMod(tileFallback, 255);
+                return;
+            }
+            const int cellR = std::max(6, CELL_W / 4);
+            // Clip come le tile: le celle d'angolo non devono squadrare
+            // la curva del pannello.
+            {
+                const int ix0 = ox + r, iy0 = oy + r;
+                const int ix1 = ox + gridW - r, iy1 = oy + gridH - r;
+                SDL_Rect clip = {ix0, iy0, ix1 - ix0, iy1 - iy0};
+                SDL_RenderSetClipRect(renderer_, &clip);
+            }
+            for (int rr = 0; rr < rows; rr++) {
+                for (int cc = 0; cc < cols; cc++) {
+                    int cx = ox + (cellOX - gridX) + cc * (CELL_W + CELL_PAD);
+                    int cy = oy + (cellOY - gridY) + rr * (CELL_H + CELL_PAD);
+                    SDL_Color fill = shadeColor(bg, 22);
+                    SDL_Color edge = shadeColor(bg, -26);
+                    drawRoundRect(cx, cy, CELL_W, CELL_H, cellR, fill);
+                    drawRoundRectOutline(cx, cy, CELL_W, CELL_H, cellR, edge, 1);
+                    // Luce in alto: 2px schiarite sotto il bordo superiore.
+                    SDL_Color hi = shadeColor(bg, 44);
+                    SDL_SetRenderDrawColor(renderer_, hi.r, hi.g, hi.b, 255);
+                    SDL_RenderDrawLine(renderer_, cx + cellR, cy + 2, cx + CELL_W - cellR, cy + 2);
+                }
+            }
+            SDL_RenderSetClipRect(renderer_, nullptr);
+            return;
         }
-        SDL_RenderSetClipRect(renderer_, nullptr);
-        SDL_SetTextureAlphaMod(tile, 255);
+        drawRoundRect(ox, oy, gridW, gridH, r, bg);
+        return;
     };
 
     // Cache a 2 slot MRU (vedi ui.h): hit = 1 copy, miss = 1 render.
-    BoxBgKey key{style, pattern, gridW, gridH, themeIndex_, accent.r, accent.g, accent.b};
+    BoxBgKey key{style, pattern, gridW, gridH, themeIndex_, wpsrc, accent.r, accent.g, accent.b};
     SDL_Texture* tex = nullptr;
     if (gridW > 0 && gridH > 0) {
         for (int s = 0; s < 2; s++) {
@@ -968,7 +1404,10 @@ void UI::drawBoxBackground(int gridX, int gridY, int gridW, int gridH, int patte
         renderBg(gridX, gridY); // renderer senza target (es. dummy): diretto
     }
 
-    drawRoundRectOutline(gridX, gridY, gridW, gridH, r, shadeColor(bg, -40), 2);
+    // In stile Home lo sfondo (wallpaper/ombra) fa da cornice: niente
+    // outline chiaro che apparirebbe come bordo bianco.
+    if (style != 3)
+        drawRoundRectOutline(gridX, gridY, gridW, gridH, r, shadeColor(bg, -40), 2);
 }
 
 void UI::drawSlot(int x, int y, const SlotDisplay& sd, bool isCursor, int selectOrder,
@@ -981,8 +1420,19 @@ void UI::drawSlot(int x, int y, const SlotDisplay& sd, bool isCursor, int select
     // riquadro riempito: prima cambiava per slot vuoto/pieno/uovo, ora e'
     // sempre lo stesso tono dello sfondo condiviso, altrimenti le tinte non
     // si abbinerebbero davvero a quello che c'e' davvero dietro.
-    SDL_Color bgColor = T().slotFull;
+    SDL_Color bgColor;
+    if (sd.empty) bgColor = T().slotEmpty;
+    else if (sd.egg) bgColor = T().slotEgg;
+    else bgColor = T().slotFull;
+    // Stile Home: celle piu' tonde (come il fondo integrato), stessa
+    // geometria — nessuna collisione/input da ritoccare.
     int cellR = std::max(6, CELL_W / 6);
+    if (Settings::boxStyle() == 1) cellR = std::max(8, CELL_W / 4);
+
+    // Classico: ripristina i riquadri per-slot (pkHouse), sopra lo sfondo
+    // condiviso piatto ma sotto il contenuto.
+    if (Settings::boxStyle() == 0)
+        drawRoundRect(x, y, CELL_W, CELL_H, cellR, bgColor);
 
     // LGPE party member outline
     if (isParty)
@@ -1310,6 +1760,28 @@ void UI::drawPanel(int panelX, const std::string& boxName, int boxIdx,
     // usa per seguire il mini in mano, mai un secondo calcolo indipendente. ---
     int rowY = BOX_HDR_Y + HDR_TITLE_H + 3 + PARTY_ROW_H / 2;
     if (panelId == Panel::Game && save) {
+        // Banda superiore (1/5) dello sfondo Home dietro la riga party:
+        // riusa la stessa texture cachata (romWpTex_/installedWallpaperTex),
+        // nessuna texture aggiuntiva.
+        if (Settings::boxStyle() == 1) {
+            int pw = bank ? bank->wallpaperFor(box) : (box % Bank::WALLPAPER_COUNT);
+            if (pw == 255) pw = box % Bank::WALLPAPER_COUNT;
+            GameType pg = bank ? bank->gameType() : (save ? save->gameType() : selectedGame_);
+            SDL_Texture* ptex = nullptr;
+            if (pw >= 16 && pw < 255) ptex = installedWallpaperTex(pw - 16);
+            if (!ptex) {
+                std::string rom = findRomForWallpaper(pg);
+                if (!rom.empty()) {
+                    int wpsrc = 0;
+                    ptex = romWallpaperTex(rom, pw, wpsrc);
+                }
+            }
+            if (ptex) {
+                SDL_Rect src = {20, 2, 120, 19};
+                SDL_Rect dst = {panelX, rowY - PARTY_ROW_H / 2, PANEL_W, PARTY_ROW_H};
+                SDL_RenderCopy(renderer_, ptex, &src, &dst);
+            }
+        }
         std::string otText;
         int partyStartX = partyRowLayout(panelX, save, &otText);
         if (!otText.empty()) {
@@ -1336,8 +1808,11 @@ void UI::drawPanel(int panelX, const std::string& boxName, int boxIdx,
     // nessun formato di gioco viene toccato, solo un ciclo deterministico
     // per indice di box (sempre lo stesso a ogni apertura, ma mai salvato).
     int wallpaper = bank ? bank->wallpaperFor(box) : (box % Bank::WALLPAPER_COUNT);
+    // 255 = auto (segue il save/default): mai passato cosi' al draw.
+    if (wallpaper == 255) wallpaper = box % Bank::WALLPAPER_COUNT;
     GameType boxGameType = bank ? bank->gameType() : (save ? save->gameType() : selectedGame_);
-    drawBoxBackground(gridStartX - 6, gridStartY - 6, gridW + 12, gridH + 12, wallpaper, boxGameType);
+    drawBoxBackground(gridStartX - 6, gridStartY - 6 + 4, gridW + 12, gridH + 12 - 4, wallpaper, boxGameType,
+                      cols, rows, gridStartX, gridStartY);
 
     for (int row = 0; row < rows; row++) {
         for (int col = 0; col < cols; col++) {
@@ -3355,9 +3830,18 @@ void UI::drawBoxViewOverlay() {
         int cellX = gridStartX + col * (BV_CELL_W + BV_CELL_PAD);
         int cellY = gridStartY + row * (BV_CELL_H + BV_CELL_PAD);
 
-        // Cell background — highlight the currently-active box
-        SDL_Color bg = (i == activeBox) ? T().slotFull : T().slotEmpty;
-        drawRect(cellX, cellY, BV_CELL_W, BV_CELL_H, bg);
+        // Cell background — highlight the currently-active box.
+        // Stile Home (default): celle arrotondate morbide; gli altri stili
+        // restano piatti come prima. Stessa geometria, solo pittura.
+        if (Settings::boxStyle() == 1) {
+            SDL_Color bg = (i == activeBox) ? shadeColor(T().slotFull, 10) : shadeColor(T().panelBg, 12);
+            drawRoundRect(cellX, cellY, BV_CELL_W, BV_CELL_H, 8, bg);
+            drawRoundRectOutline(cellX, cellY, BV_CELL_W, BV_CELL_H, 8,
+                                 (i == activeBox) ? T().cursor : shadeColor(T().panelBg, -26), 1);
+        } else {
+            SDL_Color bg = (i == activeBox) ? T().slotFull : T().slotEmpty;
+            drawRect(cellX, cellY, BV_CELL_W, BV_CELL_H, bg);
+        }
 
         // Search highlight: outline boxes that contain matches
         if (searchHighlightActive_) {
@@ -3371,7 +3855,10 @@ void UI::drawBoxViewOverlay() {
 
         // Cursor outline
         if (i == boxViewCursor_) {
-            drawRectOutline(cellX, cellY, BV_CELL_W, BV_CELL_H, T().cursor, 2);
+            if (Settings::boxStyle() == 1)
+                drawRoundRectOutline(cellX, cellY, BV_CELL_W, BV_CELL_H, 8, T().cursor, 2);
+            else
+                drawRectOutline(cellX, cellY, BV_CELL_W, BV_CELL_H, T().cursor, 2);
             cursorCellX = cellX;
             cursorCellY = cellY;
         }

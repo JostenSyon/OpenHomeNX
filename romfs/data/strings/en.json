@@ -592,5 +592,12 @@
     "bank_external_body": "Belongs to another app: read-only here. Copy the .bin into our banks/ folder to edit, delete or rename it.",
     "update_no_space": "Not enough free SD space: {0} free, {1} needed. Free some space and retry.",
     "bank_adopt_body": "External bank has unsaved changes. A = adopt a copy into our banks and save it. B = save only our banks (external file never touched).",
-    "ext_banks_write_title": "Writable external banks"
+    "ext_banks_write_title": "Writable external banks",
+    "box_style_home": "Home",
+    "ip_editor_title": "Server address",
+    "ip_editor_hint": "Up/Down: value  L/R: +10  A: confirm  B: cancel",
+    "extract_wp_title": "Extract wallpapers from ROMs",
+    "extract_wp_done": "Installed {0} wallpapers from {1} ROM(s).",
+    "extract_wp_none": "No Gen3 ROM wallpapers found.",
+    "wp_picker_title": "Box wallpapers"
 }

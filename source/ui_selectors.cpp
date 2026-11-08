@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "path_utils.h"
+#include "retroarch_cfg.h"
 #include "ui_util.h"
 #include "i18n.h"
 #include "crypto_engine.h"
@@ -629,8 +630,22 @@ void UI::refreshFolderEntries() {
     folderCursor_ = 0;
     folderScroll_ = 0;
     if (folderBrowserPath_.empty()) {
-        // Roots: SD always, USB devices when mounted.
+        // Roots: SD always, USB devices when mounted (Switch). Su Linux non
+        // esiste "sdmc:/": parti da filesystem, ROM e home (da / si arriva
+        // ovunque), piu' la save dir di RetroArch diretta (le dot-dir come
+        // .config sono nascoste nel listing: senza scorciatoia non ci arrivi).
+#ifdef OH_LINUX
+        folderEntries_.push_back({"/", true});
+        folderEntries_.push_back({"/roms/", true});
+        folderEntries_.push_back({"/home/ark/", true});
+        {
+            std::string raDir = retroarchSaveDir();
+            if (!raDir.empty() && raDir != "/roms/" && raDir != "/home/ark/")
+                folderEntries_.push_back({raDir, true});
+        }
+#else
         folderEntries_.push_back({"sdmc:/", true});
+#endif
 #ifdef OH_USB_UPDATE
         u32 n = usbHsFsGetMountedDeviceCount();
         if (n > 8) n = 8;

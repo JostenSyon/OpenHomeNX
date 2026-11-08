@@ -309,5 +309,12 @@
     "folderbrowser_footer": "A: 열기  X: 위로  +: 사용  B: 취소",
     "update_no_space": "SD 여유 공간 부족: {0} 사용 가능, {1} 필요. 공간을 확보하고 다시 시도하세요.",
     "bank_adopt_body": "외부 뱅크 변경됨. A = 사본을 가져와 저장. B = 우리 것만 저장(외부 파일 불변).",
-    "ext_banks_write_title": "외부 뱅크 쓰기 허용"
+    "ext_banks_write_title": "외부 뱅크 쓰기 허용",
+    "box_style_home": "홈",
+    "ip_editor_title": "서버 주소",
+    "ip_editor_hint": "위/아래: 값  L/R: +10  A: 확인  B: 취소",
+    "extract_wp_title": "ROM에서 배경 추출",
+    "extract_wp_done": "{1}개 ROM에서 {0}개 설치됨.",
+    "extract_wp_none": "ROM에 배경이 없습니다.",
+    "wp_picker_title": "박스 배경"
 }

@@ -309,5 +309,12 @@
     "folderbrowser_footer": "A: Öffnen  X: Hoch  +: Ordner nutzen  B: Abbrechen",
     "update_no_space": "Nicht genug SD-Speicher frei: {0} frei, {1} nötig. Speicher freigeben und erneut versuchen.",
     "bank_adopt_body": "Externe Bank geändert. A = Kopie übernehmen und speichern. B = nur unsere speichern (fremde Datei bleibt unberührt).",
-    "ext_banks_write_title": "Externe Banks beschreibbar"
+    "ext_banks_write_title": "Externe Banks beschreibbar",
+    "box_style_home": "Home",
+    "ip_editor_title": "Serveradresse",
+    "ip_editor_hint": "Hoch/Runter: Wert  L/R: +10  A: OK  B: Abbruch",
+    "extract_wp_title": "Wallpapers aus ROMs extrahieren",
+    "extract_wp_done": "Installiert {0} Wallpapers aus {1} ROM(s).",
+    "extract_wp_none": "Keine Wallpapers in ROMs gefunden.",
+    "wp_picker_title": "Box-Hintergründe"
 }

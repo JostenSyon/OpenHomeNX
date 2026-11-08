@@ -517,6 +517,7 @@ namespace StrKey {
     constexpr const char* ScraperBoxartStyle2d = "scraper_boxart_style_2d";
     constexpr const char* ScraperBoxartStyle3d = "scraper_boxart_style_3d";
     constexpr const char* SetBoxStyle          = "set_box_style";
+    constexpr const char* BoxStyleHome         = "box_style_home";
     constexpr const char* BoxStyleClassic      = "box_style_classic";
     constexpr const char* BoxStyleRetro        = "box_style_retro";
     constexpr const char* BoxStyleGallery      = "box_style_gallery";
@@ -562,6 +563,10 @@ namespace StrKey {
     // il Filebrowser web di ArkOS/JELOS/ROCKNIX, vedi remote_sync.h).
     constexpr const char* DevSyncTitle         = "devsync_title";
     constexpr const char* DevForgetTitle       = "devforget_title";
+    constexpr const char* ExtractWpTitle       = "extract_wp_title";
+    constexpr const char* ExtractWpDone        = "extract_wp_done";
+    constexpr const char* ExtractWpNone        = "extract_wp_none";
+    constexpr const char* WpPickerTitle        = "wp_picker_title";
     constexpr const char* DevForgetDone        = "devforget_done";
     // Impostazioni -> Sincronizzazione save (server/peer, vedi piano sync).
     constexpr const char* SyncMode             = "sync_mode"; // legacy, ora SyncWith
@@ -619,6 +624,8 @@ namespace StrKey {
     constexpr const char* FirstCfgFound        = "firstcfg_found";
     constexpr const char* FirstCfgChoose       = "firstcfg_choose";
     constexpr const char* FirstCfgHint         = "firstcfg_hint";
+    constexpr const char* IpEditorTitle        = "ip_editor_title";
+    constexpr const char* IpEditorHint         = "ip_editor_hint";
     constexpr const char* FirstCfgLoginFail    = "firstcfg_login_fail";
     constexpr const char* SyncSearch           = "sync_search";
     constexpr const char* SyncUnpair           = "sync_unpair";

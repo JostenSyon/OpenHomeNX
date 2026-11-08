@@ -309,5 +309,12 @@
     "folderbrowser_footer": "A: 打开  X: 上级  +: 使用  B: 取消",
     "update_no_space": "可用空间不足：可用 {0}，需要 {1}。请释放空间后重试。",
     "bank_adopt_body": "外部银行有更改。A = 复制并保存。B = 仅保存我们的（外部文件不动）。",
-    "ext_banks_write_title": "外部银行可写"
+    "ext_banks_write_title": "外部银行可写",
+    "box_style_home": "Home",
+    "ip_editor_title": "服务器地址",
+    "ip_editor_hint": "上/下：数值  L/R：+10  A：确认  B：取消",
+    "extract_wp_title": "从ROM提取壁纸",
+    "extract_wp_done": "已从{1}个ROM安装{0}张壁纸。",
+    "extract_wp_none": "ROM中没有壁纸。",
+    "wp_picker_title": "箱子壁纸"
 }

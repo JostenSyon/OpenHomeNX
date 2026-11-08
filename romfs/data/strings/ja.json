@@ -309,5 +309,12 @@
     "folderbrowser_footer": "A: 開く  X: 上へ  +: 使う  B: キャンセル",
     "update_no_space": "SDの空き容量が不足しています：空き{0}、必要{1}。容量を確保して再試行してください。",
     "bank_adopt_body": "外部バンクに変更あり。A = コピーを取り込んで保存。B = 自分のは保存（他は不変）。",
-    "ext_banks_write_title": "外部バンク書き込み可"
+    "ext_banks_write_title": "外部バンク書き込み可",
+    "box_style_home": "ホーム",
+    "ip_editor_title": "サーバーアドレス",
+    "ip_editor_hint": "上下: 値  L/R: +10  A: 決定  B: キャンセル",
+    "extract_wp_title": "ROMから壁紙を抽出",
+    "extract_wp_done": "{1}個のROMから{0}枚インストール。",
+    "extract_wp_none": "ROMに壁紙がありません。",
+    "wp_picker_title": "ボックス壁紙"
 }

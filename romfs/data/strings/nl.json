@@ -309,5 +309,12 @@
     "folderbrowser_footer": "A: Openen  X: Omhoog  +: Gebruiken  B: Annuleren",
     "update_no_space": "Onvoldoende vrije ruimte: {0} vrij, {1} nodig. Maak ruimte vrij en probeer opnieuw.",
     "bank_adopt_body": "Externe bank gewijzigd. A = kopie overnemen en opslaan. B = alleen onze opslaan (vreemd bestand onaangetast).",
-    "ext_banks_write_title": "Externe banken beschrijfbaar"
+    "ext_banks_write_title": "Externe banken beschrijfbaar",
+    "box_style_home": "Home",
+    "ip_editor_title": "Serveradres",
+    "ip_editor_hint": "Omhoog/Omlaag: waarde  L/R: +10  A: bevestigen  B: annuleren",
+    "extract_wp_title": "Achtergronden uit ROMs halen",
+    "extract_wp_done": "{0} achtergronden uit {1} ROM(s) geïnstalleerd.",
+    "extract_wp_none": "Geen achtergronden in ROMs.",
+    "wp_picker_title": "Box-achtergronden"
 }

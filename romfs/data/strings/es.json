@@ -309,5 +309,12 @@
     "folderbrowser_footer": "A: Abrir  X: Subir  +: Usar carpeta  B: Cancelar",
     "update_no_space": "Espacio libre insuficiente: {0} libres, {1} necesarios. Libera espacio e inténtalo de nuevo.",
     "bank_adopt_body": "Banco externo modificado. A = adoptar copia y guardar. B = guardar solo los nuestros (el archivo ajeno no se toca).",
-    "ext_banks_write_title": "Bancos externos editables"
+    "ext_banks_write_title": "Bancos externos editables",
+    "box_style_home": "Home",
+    "ip_editor_title": "Dirección servidor",
+    "ip_editor_hint": "Arriba/Abajo: valor  L/R: +10  A: confirmar  B: cancelar",
+    "extract_wp_title": "Extraer fondos de ROMs",
+    "extract_wp_done": "Instalados {0} fondos de {1} ROM(s).",
+    "extract_wp_none": "Sin fondos en las ROMs.",
+    "wp_picker_title": "Fondos de cajas"
 }

@@ -416,8 +416,11 @@ void Bank::setBoxName(int box, const std::string& name) {
 }
 
 int Bank::wallpaperFor(int box) const {
+    // Valore grezzo 0-255 (niente piu' %16 qui): 0-15 builtin/ROM-id come
+    // prima, 16+ = sfondo installato N-16, 255 = auto (segue il save).
+    // I byte esistenti (0-15) restano identici a prima.
     if (box >= 0 && box < (int)wallpaperIdx_.size())
-        return wallpaperIdx_[box] % WALLPAPER_COUNT;
+        return wallpaperIdx_[box];
     if (box < 0) return 0;
     return box % WALLPAPER_COUNT;
 }
@@ -433,6 +436,6 @@ void Bank::setWallpaperFor(int box, int idx) {
         for (int i = oldSize; i < box; i++)
             wallpaperIdx_[i] = (uint8_t)(i % WALLPAPER_COUNT);
     }
-    wallpaperIdx_[box] = (uint8_t)(((idx % WALLPAPER_COUNT) + WALLPAPER_COUNT) % WALLPAPER_COUNT);
+    wallpaperIdx_[box] = (uint8_t)(idx < 0 ? 0 : (idx > 255 ? 255 : idx));
     dirty_ = true;
 }

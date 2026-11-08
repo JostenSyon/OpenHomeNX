@@ -592,5 +592,12 @@
     "bank_external_body": "Appartiene a un'altra app: qui è in sola lettura. Copia il .bin nella nostra cartella banks/ per modificarla, eliminarla o rinominarla.",
     "update_no_space": "Spazio libero su SD insufficiente: {0} liberi, {1} necessari. Libera spazio e riprova.",
     "bank_adopt_body": "Banca esterna con modifiche. A = adottane una copia e salva. B = salva solo le nostre (il file altrui non si tocca mai).",
-    "ext_banks_write_title": "Banche esterne scrivibili"
+    "ext_banks_write_title": "Banche esterne scrivibili",
+    "box_style_home": "Home",
+    "ip_editor_title": "Indirizzo server",
+    "ip_editor_hint": "Su/Giù: valore  L/R: +10  A: conferma  B: annulla",
+    "extract_wp_title": "Estrai sfondi dalle ROM",
+    "extract_wp_done": "Installati {0} sfondi da {1} ROM.",
+    "extract_wp_none": "Nessuno sfondo trovato nelle ROM.",
+    "wp_picker_title": "Sfondi box"
 }

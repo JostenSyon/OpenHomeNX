@@ -309,5 +309,12 @@
     "folderbrowser_footer": "A: 開啟  X: 上層  +: 使用  B: 取消",
     "update_no_space": "可用空間不足：可用 {0}，需要 {1}。請釋放空間後重試。",
     "bank_adopt_body": "外部銀行有更改。A = 複製並儲存。B = 僅儲存我們的（外部檔案不動）。",
-    "ext_banks_write_title": "外部銀行可寫"
+    "ext_banks_write_title": "外部銀行可寫",
+    "box_style_home": "Home",
+    "ip_editor_title": "伺服器位址",
+    "ip_editor_hint": "上/下：數值  L/R：+10  A：確認  B：取消",
+    "extract_wp_title": "從ROM提取桌布",
+    "extract_wp_done": "已從{1}個ROM安裝{0}張桌布。",
+    "extract_wp_none": "ROM中沒有桌布。",
+    "wp_picker_title": "箱子桌布"
 }
