@@ -564,6 +564,13 @@ std::string findCachedCover(const std::string& basePath, const std::string& romP
     std::set<std::string> seenRom;
     for (const auto& g : games) {
         std::string rom = g.hasSave ? Emulator::findRomForSave(g.filePath, g.type) : g.filePath;
+        // Gen1/Gen2 senza ROM sul device (es. RBY: solo .srm in /roms/gb,
+        // nessun .gb): il save diventa lui stesso la fonte — la chiave cache
+        // e' lo stem del save e ScreenScraper cerca per romnom, che con i
+        // nomi No-Intro dei save ("Pokemon - Versione Blu (Italy).srm")
+        // matcha la ROM nel loro DB. Nessun asset interno usato.
+        if (rom.empty() && g.hasSave && (isGen1File(g.type) || isGen2File(g.type)))
+            rom = g.filePath;
         if (!rom.empty() && seenRom.insert(rom).second) roms.push_back(rom);
     }
     auto emitProgress = [&](size_t idx, const std::string& base) {

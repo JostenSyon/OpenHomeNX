@@ -495,6 +495,27 @@ bool UI::importedIsRomOnly(GameType game, int occurrence) const {
     return false;
 }
 
+// Chiave copertina: il path della ROM quando risolvibile, altrimenti il
+// save stesso per Gen1/Gen2 (i .srm/.sav senza ROM sul device, es. RBY con
+// solo save in /roms/gb). Deve coincidere con la chiave usata da scrape()
+// (boxart.cpp: stesso fallback) cosi' il download e il display guardano la
+// STESSA cache (cache/covers/<sys>/<stem>). A differenza di importedRomPath
+// NON va mai usata per lanciare: un save non e' una ROM.
+std::string UI::importedCoverKeyPath(GameType game, int occurrence) const {
+    std::string rom = importedRomPath(game, occurrence);
+    if (!rom.empty()) return rom;
+    int seen = 0;
+    for (const auto& ig : importedGames_)
+        if (ig.type == game) {
+            if (seen == occurrence)
+                return (ig.hasSave && (isGen1File(game) || isGen2File(game)))
+                           ? ig.filePath
+                           : std::string();
+            seen++;
+        }
+    return "";
+}
+
 void UI::assertGamesInSync() const {
     // NDEBUG non e' definita in nessuna delle due build (Switch/R36S), quindi
     // un assert() qui abortirebbe anche in release per un utente vero. Per
@@ -814,7 +835,7 @@ void UI::loadGameIcons() {
         // importedGames_ entry at all, romPath stays "", falls through to
         // NS fetch below like every other native title.
         int occ = occCount[game]++;
-        std::string romPath = importedRomPath(game, occ);
+        std::string romPath = importedCoverKeyPath(game, occ);
         if (isImportedFile(game) || isGen1File(game) || isGen2File(game) ||
             (isFRLG(game) && !romPath.empty())) {
             std::string cover = Boxart::findCachedCover(basePath_, romPath);

@@ -737,6 +737,9 @@ private:
     // (requestLaunchGame/isGameLaunchableAt) resolve the ROM from, so they
     // can never drift onto two different files for the same tile.
     std::string importedRomPath(GameType game, int occurrence = 0) const;
+    // Copertina: ROM se c'e', altrimenti il save per Gen1/Gen2 senza ROM.
+    // Mai per il lancio (un save non e' una ROM).
+    std::string importedCoverKeyPath(GameType game, int occurrence = 0) const;
     // True only for a save-less ROM-only entry (Settings::showRomsWithoutSave()):
     // launch-only tile, no box/party/items/trade to show for it.
     bool importedIsRomOnly(GameType game, int occurrence = 0) const;

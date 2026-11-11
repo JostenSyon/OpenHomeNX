@@ -64,7 +64,7 @@ CXXFLAGS    := -std=c++20 -O2 -Wall -DOH_LINUX -DOH_DEBUG_LOG \
 # Rete reale su Linux (update_net/remote_sync/autoupdate usano curl + shim
 # socket/nifm/thread POSIX) — stub_network non serve piu'.
 SRC_CORE := \
-  backpack bank bank_manager boxart crypto_engine debug_log emulator form_names \
+  backpack bank bank_manager boxart crypto_engine debug_log emulator es_cover form_names \
   gba_wallpaper handler_update handler_update_ffi i18n import_paths import_scan item_locations \
   job md5 move_types poke_crypto pokedex pokedex_ffi pokemon pokemon_ffi \
   save_file save_file_ffi save_filesync sc_block settings_cfg species_converter swish_crypto \
