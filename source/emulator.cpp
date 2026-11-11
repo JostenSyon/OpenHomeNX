@@ -1,6 +1,10 @@
 #include "emulator.h"
 #include "path_utils.h"
+#include "debug_log.h"
+#include "remote_sync.h" // sysFolderForUpload(): stessa mappa sistema usata
+                         // da receive/scan, qui NON se ne duplica una
 #include <sys/stat.h>
+#include <dirent.h>
 #include <vector>
 #include <switch.h>
 
@@ -19,6 +23,47 @@ std::string stripExt(const std::string& path) {
     if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
         return path; // nessuna estensione
     return path.substr(0, dot);
+}
+
+std::string toLowerLocal(std::string s) {
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z') c += 32;
+    return s;
+}
+
+// Cerca una ROM con base dato dentro dir: prima esatta (varianti di
+// estensione gia' nel chiamante), poi scan case-insensitive dello stem
+// (la SD e' quasi sempre case-preserving ma non sempre prevedibile, e
+// save/ROM rinominati a mano posso differire solo per maiuscole).
+std::string romInDir(const std::string& dir, const std::string& base,
+                     const std::vector<std::string>& exts) {
+    if (dir.empty()) return "";
+    std::string d = dir;
+    if (d.back() != '/') d += '/';
+    for (const auto& e : exts) {
+        std::string cand = d + base + e;
+        if (fileExists(cand)) return cand;
+    }
+    DIR* dp = opendir(d.c_str());
+    if (!dp) return "";
+    std::string lowBase = toLowerLocal(base);
+    struct dirent* ent;
+    while ((ent = readdir(dp)) != nullptr) {
+        if (ent->d_name[0] == '.') continue;
+        std::string stem = toLowerLocal(stemOf(ent->d_name));
+        if (stem != lowBase) continue;
+        std::string ext = toLowerLocal(fileName(ent->d_name).substr(stem.size()));
+        for (const auto& e : exts)
+            if (ext == toLowerLocal(e)) {
+                std::string hit = d + ent->d_name;
+                if (fileExists(hit)) { // regolare, non una dir omonima
+                    closedir(dp);
+                    return hit;
+                }
+            }
+    }
+    closedir(dp);
+    return "";
 }
 
 } // namespace
@@ -69,7 +114,28 @@ std::string findRomForSave(const std::string& savePath, GameType g) {
         std::string cand = base + e;
         if (fileExists(cand)) return cand;
     }
-    return "";
+    // ROM non accanto al save: cerca nelle directory ROM di sistema. Caso
+    // tipico (bug copertine 2026-11-11): save nella dir canonica RetroArch
+    // (saves/<sys>/) e ROM in /roms/<sys>/ — il vecchio codice guardava
+    // SOLO accanto al save, quindi per quei giochi romPath restava vuoto e
+    // la copertina non veniva MAI cercata (e "Avvia" spariva). La ROM
+    // risolta e' la stessa del layout classico, quindi le chiavi cache
+    // copertina (cache/covers/<sys>/<stem>.png) restano IDENTICHE: nessuna
+    // copia di file, nessun percorso parallelo per il boxart.
+    std::string sys = sysFolderForUpload(g);
+    std::string hit;
+#ifdef OH_LINUX
+    if (!sys.empty()) hit = romInDir(std::string(romsDir()) + sys, base, exts);
+    // Layout non standard: ROM sparse direttamente in /roms/.
+    if (hit.empty()) hit = romInDir(romsDir(), base, exts);
+#else
+    // Switch: sdmc:/roms/ piatto.
+    hit = romInDir(romsDir(), base, exts);
+#endif
+    if (!hit.empty())
+        DebugLog::line("findRomForSave: ROM '%s' trovata via dir scan (save %s)",
+                       hit.c_str(), savePath.c_str());
+    return hit;
 }
 
 // Sceglie il core RetroArch in base all'estensione della ROM.
