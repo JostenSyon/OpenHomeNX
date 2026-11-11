@@ -4,6 +4,13 @@
 #include <string>
 #include <vector>
 
+// Version-detector per dump SRAM GB/GBC da 32KB, usati anche dal tool
+// Rinomina ROM per i save orfani SENZA ROM (nessun header da leggere:
+// il gioco viene dai byte del save, la lingua dal match del nome).
+// Ritornano false se il file non e' un save Gen1/Gen2 valido (checksum).
+bool detectGen1Version(const std::string& filename, const std::string& full, GameType& outType);
+bool detectGen2Version(const std::string& filename, const std::string& full, GameType& outType);
+
 // One save file (or, with hasSave=false, one orphan ROM with no save yet)
 // found while scanning enabled import paths.
 struct ImportedGame {

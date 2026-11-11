@@ -28,6 +28,17 @@ bool detect(const std::string& path, Info& out);
 // (es. "Pokemon - Versione Cristallo (Italy)"). "" se game/lang ignoti.
 std::string canonicalName(const Info& info);
 
+// Tutti i nomi canonici No-Intro di un gioco (chiave di kCanon: "ruby",
+// "yellow", ...), una per lingua, ordine kCanon (en prima). Vuoto se il
+// gioco non e' in tabella. Per lo scrape multi-lingua e i rename.
+std::vector<std::string> canonicalNamesForGame(const std::string& game);
+
+// (gioco, lingua) per un file che non e' una ROM leggibile da detect()
+// (es. save orfano Gen1/Gen2 .srm/.sav): gioco dai byte del save
+// (detectGen1/2Version) o dalla keyword nel nome, lingua dal match fuzzy
+// del nome contro i nomi No-Intro. False se non identificabile.
+bool saveGameLang(const std::string& path, std::string& game, std::string& lang);
+
 // Piano di rinomina: ROM + file associati stesso basename (.sav/.srm/.dsv
 // .state/.state.auto/.rtc/.bak) + patch <path> in gamelist.xml.
 // Ritorna false se niente da rinominare (giusto nome o non rilevato).

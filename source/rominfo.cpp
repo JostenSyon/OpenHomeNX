@@ -1,6 +1,7 @@
 #include "rominfo.h"
 #include "debug_log.h"
 #include "game_type.h"
+#include "import_scan.h"
 #include "path_utils.h"
 #include "remote_sync.h"
 #include "string_utils.h"
@@ -303,6 +304,25 @@ std::string canonicalName(const Info& info) {
     return "";
 }
 
+// Definita piu' sotto (vicino a planOrphanSave): serve a saveGameLang qui sopra.
+static bool detectOrphanSaveGameLang(const std::string& file, const std::string& full,
+                                     std::string& gameKey, std::string& lang);
+
+std::vector<std::string> canonicalNamesForGame(const std::string& game) {
+    std::vector<std::string> out;
+    if (game.empty()) return out;
+    for (const auto& e : kCanon)
+        if (game == e.game) out.push_back(e.name);
+    return out;
+}
+
+bool saveGameLang(const std::string& path, std::string& game, std::string& lang) {
+    size_t slash = path.find_last_of('/');
+    size_t dot = path.find_last_of('.');
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return false;
+    return detectOrphanSaveGameLang(path.substr(slash + 1), path, game, lang);
+}
+
 bool planRename(const std::string& romPath, RenamePlan& out) {
     out = RenamePlan();
     Info info;
@@ -484,6 +504,142 @@ std::vector<std::string> scanSaves(const std::vector<std::string>& dirs) {
     return out;
 }
 
+// ---- Save orfano senza ROM: gioco dai byte, lingua dal nome ----
+
+// Normalizza per il match fuzzy: solo [a-z0-9]. Spazi/trattini/parentesi
+// via; le lettere accentate UTF-8 vengono scartate interamente ("Pokémon"
+// -> "pokmon") — una lettera mancante su 40+ pesa 0.02 con la Levenshtein.
+static std::string normForFuzzy(const std::string& s) {
+    std::string out;
+    for (char c : s) {
+        unsigned char u = (unsigned char)c;
+        if (u >= 'A' && u <= 'Z') out += (char)(u + 32);
+        else if ((u >= 'a' && u <= 'z') || (u >= '0' && u <= '9')) out += c;
+    }
+    return out;
+}
+
+// Distanza di Levenshtein, due righe (stringhe corte: 40-60 char, irrisorio).
+static size_t levDist(const std::string& a, const std::string& b) {
+    const std::string& s = (a.size() <= b.size()) ? a : b;
+    const std::string& t = (a.size() <= b.size()) ? b : a;
+    std::vector<size_t> prev(t.size() + 1), cur(t.size() + 1);
+    for (size_t j = 0; j <= t.size(); j++) prev[j] = j;
+    for (size_t i = 1; i <= s.size(); i++) {
+        cur[0] = i;
+        for (size_t j = 1; j <= t.size(); j++) {
+            size_t cost = (s[i - 1] == t[j - 1]) ? 0 : 1;
+            cur[j] = std::min(std::min(prev[j] + 1, cur[j - 1] + 1), prev[j - 1] + cost);
+        }
+        std::swap(prev, cur);
+    }
+    return prev[t.size()];
+}
+
+// (gioco, lingua) per un save orfano SENZA ROM omonima ne' di gioco:
+// gioco dai byte (detectGen1Version/detectGen2Version: Gialla e Cristallo
+// byte-identificabili, R/B e G/S dal filename) o dalla keyword; lingua dal
+// match fuzzy del nome file contro kCanon (tutte le lingue del gioco,
+// segmento "(Italy)" escluso). Accettata solo se NETTA e univoca
+// (>= 0.80 e stacco >= 0.05 dal secondo): mai rinominare alla cieca.
+static bool detectOrphanSaveGameLang(const std::string& file, const std::string& full,
+                                     std::string& gameKey, std::string& lang) {
+    GameType g;
+    std::string want;
+    if (detectGen1Version(file, full, g) || detectGen2Version(file, full, g))
+        want = gameKeyForType(g);
+    if (want.empty() && remoteSyncGuessGameFromName(file, g))
+        want = gameKeyForType(g);
+    if (want.empty())
+        return false; // gioco ignoto anche da byte+nome
+
+    std::string fn = normForFuzzy(file.substr(0, file.find_last_of('.')));
+    if (fn.size() < 6) return false; // troppo corto per un match sensato
+    double best = 0.0, second = 0.0;
+    std::string bestLang;
+    for (const auto& e : kCanon) {
+        if (want != e.game) continue;
+        std::string name = e.name;
+        size_t p = name.find(" ("); // via "(Italy)", "(USA, Europe)" ...
+        if (p != std::string::npos) name.resize(p);
+        std::string cn = normForFuzzy(name);
+        size_t m = std::max(fn.size(), cn.size());
+        if (m == 0) continue;
+        double sim = 1.0 - (double)levDist(fn, cn) / (double)m;
+        if (sim > best) {
+            second = best;
+            best = sim;
+            bestLang = e.lang;
+        } else if (sim > second) {
+            second = sim;
+        }
+    }
+    if (bestLang.empty() || best < 0.80 || best - second < 0.05) {
+        DebugLog::line("rominfo: orfano %s lingua incerta (%.2f vs %.2f), salto",
+                       file.c_str(), best, second);
+        return false;
+    }
+    gameKey = want;
+    lang = bestLang;
+    return true;
+}
+
+// Piano di rinomina per un save orfano SENZA alcuna ROM dello stesso
+// gioco nella cartella: save (+ associati stesso basename) al nome
+// No-Intro. Complementare a planOrphanSave (che ha bisogno della ROM).
+static bool planRenameOrphanSave(const std::string& savePath, RenamePlan& out) {
+    out = RenamePlan();
+    size_t slash = savePath.find_last_of('/');
+    size_t dot = savePath.find_last_of('.');
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return false;
+    std::string file = savePath.substr(slash + 1);
+
+    std::string gameKey, lang;
+    if (!detectOrphanSaveGameLang(file, savePath, gameKey, lang)) {
+        DebugLog::line("rominfo: orfano %s senza ROM e non identificabile, salto",
+                       file.c_str());
+        return false;
+    }
+    Info info;
+    info.valid = true;
+    info.game = gameKey;
+    info.lang = lang;
+    std::string canon = canonicalName(info);
+    if (canon.empty()) {
+        DebugLog::line("rominfo: orfano %s (game=%s lang=%s) senza nome canonico, salto",
+                       file.c_str(), gameKey.c_str(), lang.c_str());
+        return false;
+    }
+
+    out.dir = (slash == std::string::npos) ? "" : savePath.substr(0, slash);
+    out.oldBase = savePath.substr(slash + 1, dot - (slash + 1));
+    out.newBase = canon;
+    out.ext = savePath.substr(dot);
+    if (out.oldBase == out.newBase) return false; // gia' a posto
+    auto join = [&](const std::string& b, const std::string& e) {
+        return (out.dir.empty() ? "" : out.dir + "/") + b + e;
+    };
+    out.moves.push_back({savePath, join(canon, out.ext)});
+    // Associati stesso basename (.state/.rtc/...), come planRename.
+    static const char* kAssoc[] = {".sav", ".srm", ".dsv", ".state", ".state.auto", ".rtc", ".bak"};
+    for (const char* e : kAssoc) {
+        std::string src = join(out.oldBase, e);
+        std::ifstream t(src, std::ios::binary);
+        if (t.good()) out.moves.push_back({src, join(canon, e)});
+    }
+    // Mai sovrascrivere: se esiste gia' il target, salta.
+    for (const auto& m : out.moves) {
+        std::ifstream t(m.second, std::ios::binary);
+        if (t.good()) {
+            DebugLog::line("rominfo: orfano %s target esistente, salto", m.second.c_str());
+            return false;
+        }
+    }
+    DebugLog::line("rominfo: orfano senza ROM %s -> %s%s (game=%s lang=%s)",
+                   file.c_str(), canon.c_str(), out.ext.c_str(), gameKey.c_str(), lang.c_str());
+    return true;
+}
+
 bool planOrphanSave(const std::string& savePath,
                     const std::vector<std::string>& romsInDir,
                     const std::map<std::string, std::string>& renamedBase,
@@ -526,8 +682,14 @@ bool planOrphanSave(const std::string& savePath,
         matchBase = (rb == renamedBase.end()) ? baseOfPath(r) : rb->second;
     }
     if (matchRom.empty()) {
-        DebugLog::line("rominfo: orfano %s senza ROM, salto", file.c_str());
-        return false;
+        // Nessuna ROM dello stesso gioco nella cartella: il save resta
+        // orfano, ma gioco e lingua si possono ricavare dai byte (Gen1/
+        // Gen2, es. Gialla e' byte-identificabile) + dal match fuzzy del
+        // nome contro i nomi No-Intro -> rinomina al nome canonico. Cosi'
+        // la ROM, quando arrivera', si aggancia al base giusto e lo
+        // scrape ScreenScraper (romnom) matcha dritto. Richiesta
+        // 2026-11-11 (save Gialla col nome "commerciale" non No-Intro).
+        return planRenameOrphanSave(savePath, out);
     }
     if (matchBase == saveBase) return false; // gia' a posto (case?)
     out.dir = dir.empty() ? "" : dir.substr(0, dir.size() - 1);

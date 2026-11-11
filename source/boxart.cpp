@@ -410,39 +410,60 @@ std::string ssPickMediaUrl(const nlohmann::json& medias, const std::string& want
 bool screenScraperFetch(const std::string& basePath, const std::string& rom,
                         const std::string& sysId, const std::string& wantType,
                         const std::string& dst, std::string& err,
-                        const bool* cancel = nullptr) {
+                        const bool* cancel = nullptr,
+                        const std::vector<std::string>& altNames = {}) {
     struct stat st;
     long long romSize = (stat(rom.c_str(), &st) == 0) ? (long long)st.st_size : 0;
-    std::string url = "https://api.screenscraper.fr/api2/jeuInfos.php"
-                      "?devid=" + urlEncodePath(kSsDevId) +
-                      "&devpassword=" + urlEncodePath(kSsDevPassword) +
-                      "&softname=" + urlEncodePath(kSsSoftName) +
-                      "&output=json&systemeid=" + sysId +
-                      "&romtype=rom&romnom=" + urlEncodePath(fileName(rom));
-    if (romSize > 0) url += "&romtaille=" + std::to_string(romSize);
+    // romtaille solo per file che SONO una ROM: per i save usati come chiave
+    // (Gen1/Gen2 senza ROM sul device) la dimensione del save non esiste nel
+    // DB e puo' solo pregiudicare il match per nome.
+    RomInfo::Info ri;
+    bool isRealRom = RomInfo::detect(rom, ri);
+    // Candidati romnom: nome file per primo, poi i nomi No-Intro del gioco
+    // (tutte le lingue di kCanon, vedi tryDownload) quando il nome file non
+    // matcha (es. save Gialla col nome "commerciale" invece del No-Intro).
+    std::vector<std::string> names;
+    names.push_back(fileName(rom));
+    for (const auto& n : altNames)
+        if (!n.empty() && n != names.front()) names.push_back(n);
 
     std::string jsonPath = basePath + "cache/covers/.ssinfo.json";
-    if (!updateNetDownload(url, "", jsonPath, "", err, nullptr, cancel)) return false;
-
-    std::ifstream jf(jsonPath, std::ios::binary);
-    std::string js((std::istreambuf_iterator<char>(jf)), std::istreambuf_iterator<char>());
-    std::remove(jsonPath.c_str());
-    auto j = nlohmann::json::parse(js, nullptr, false);
-    if (j.is_discarded() || !j.contains("response") || !j["response"].contains("jeu")) {
-        err = "jeu non trovato su ScreenScraper";
-        return false;
+    for (const auto& nom : names) {
+        std::string url = "https://api.screenscraper.fr/api2/jeuInfos.php"
+                          "?devid=" + urlEncodePath(kSsDevId) +
+                          "&devpassword=" + urlEncodePath(kSsDevPassword) +
+                          "&softname=" + urlEncodePath(kSsSoftName) +
+                          "&output=json&systemeid=" + sysId +
+                          "&romtype=rom&romnom=" + urlEncodePath(nom);
+        if (isRealRom && romSize > 0) url += "&romtaille=" + std::to_string(romSize);
+        std::string localErr;
+        if (!updateNetDownload(url, "", jsonPath, "", localErr, nullptr, cancel)) {
+            // 404 = nome non nel DB: si prova il candidato dopo. Qualsiasi
+            // altro errore (rete, server): inutile insistere sugli altri nomi.
+            if (localErr.find("HTTP 404") != std::string::npos) continue;
+            err = localErr;
+            return false;
+        }
+        std::ifstream jf(jsonPath, std::ios::binary);
+        std::string js((std::istreambuf_iterator<char>(jf)), std::istreambuf_iterator<char>());
+        std::remove(jsonPath.c_str());
+        auto j = nlohmann::json::parse(js, nullptr, false);
+        if (j.is_discarded() || !j.contains("response") || !j["response"].contains("jeu"))
+            continue; // gioco non trovato con questo nome: candidato dopo
+        const auto& jeu = j["response"]["jeu"];
+        if (!jeu.contains("medias") || !jeu["medias"].is_array()) {
+            err = "nessun media disponibile";
+            return false;
+        }
+        std::string mediaUrl = ssPickMediaUrl(jeu["medias"], wantType);
+        if (mediaUrl.empty()) {
+            err = wantType + " non disponibile per questo gioco";
+            return false;
+        }
+        return updateNetDownload(mediaUrl, "", dst, "", err, nullptr, cancel);
     }
-    const auto& jeu = j["response"]["jeu"];
-    if (!jeu.contains("medias") || !jeu["medias"].is_array()) {
-        err = "nessun media disponibile";
-        return false;
-    }
-    std::string mediaUrl = ssPickMediaUrl(jeu["medias"], wantType);
-    if (mediaUrl.empty()) {
-        err = wantType + " non disponibile per questo gioco";
-        return false;
-    }
-    return updateNetDownload(mediaUrl, "", dst, "", err, nullptr, cancel);
+    if (err.empty()) err = "jeu non trovato su ScreenScraper";
+    return false;
 }
 
 // Cache separata per stile (<base>.locale/.2d/.3d): cambiare stile
@@ -603,6 +624,38 @@ std::string findCachedCover(const std::string& basePath, const std::string& romP
         std::string repo = libretroRepo(sys);
         std::string ssSysId = ssSystemId(sys);
 
+        // Nomi No-Intro alternativi del gioco (tutte le lingue di kCanon):
+        // il nome file non sempre matcha il DB (es. save Gen1/Gen2 col nome
+        // "commerciale" utente invece del nome No-Intro con regione).
+        // ROM reali: game/lang dall'header; save senza ROM leggibile:
+        // game dai byte del save, lang dal match fuzzy del nome.
+        std::vector<std::string> altNames;
+        {
+            RomInfo::Info ri;
+            std::string gameKey;
+            if (RomInfo::detect(rom, ri)) {
+                gameKey = ri.game;
+            } else {
+                std::string lang;
+                if (RomInfo::saveGameLang(rom, gameKey, lang)) {
+                    // Lingua nota: il suo nome canonico va PRIMO (query
+                    // piu' probabile), poi le altre lingue.
+                    RomInfo::Info riL;
+                    riL.valid = true;
+                    riL.game = gameKey;
+                    riL.lang = lang;
+                    std::string own = RomInfo::canonicalName(riL);
+                    if (!own.empty()) altNames.push_back(own);
+                }
+            }
+            for (const auto& n : RomInfo::canonicalNamesForGame(gameKey)) {
+                bool dup = false;
+                for (const auto& a : altNames)
+                    if (a == n) { dup = true; break; }
+                if (!dup) altNames.push_back(n);
+            }
+        }
+
         // Copia l'arte locale (images/ dello scraper ES) sotto il tag dato.
         // Solo per "locale": il 2D/3D non hanno sorgente locale affidabile
         // (un 2D finito in images/ non deve mai incollarsi sotto ".3d").
@@ -655,7 +708,8 @@ std::string findCachedCover(const std::string& basePath, const std::string& romP
             //    e' coperto; libretro-thumbnails resta fallback se il gioco
             //    non e' nel loro database o l'API non risponde.
             if (!ssSysId.empty()) {
-                ok = screenScraperFetch(basePath, rom, ssSysId, wantType, dst, err, cancel);
+                ok = screenScraperFetch(basePath, rom, ssSysId, wantType, dst, err, cancel,
+                                        altNames);
                 if (ok)
                     DebugLog::line("boxart: %s [%s] ScreenScraper %s ok",
                                    base.c_str(), tag.c_str(), wantType.c_str());
@@ -668,12 +722,32 @@ std::string findCachedCover(const std::string& basePath, const std::string& romP
             // non ha dato nulla sopra (miss/rete off/sistema non coperto da
             // SS) e il sistema e' comunque mappato qui (repo non vuoto).
             if (!ok && useLibretro && !repo.empty() && !cancelledNow()) {
-                // 1. Nomi esatti (veloce): convenzione RetroArch, prima senza
-                //    poi con estensione ROM.
+                // Nomi canonici No-Intro del gioco (da header ROM per le
+                // ROM, da byte del save per i save Gen1/Gen2 senza ROM) —
+                // per il match cross-lingua: ROM italiana "Smeraldo" vs
+                // repo file inglese "Emerald", o save con nome utente.
+                std::vector<std::string> canons;
+                {
+                    RomInfo::Info ri;
+                    std::string gameKey, lang;
+                    if (RomInfo::detect(rom, ri))
+                        gameKey = ri.game;
+                    else
+                        RomInfo::saveGameLang(rom, gameKey, lang);
+                    canons = RomInfo::canonicalNamesForGame(gameKey);
+                }
+                // 1. Nomi esatti (veloce): convenzione RetroArch, poi i
+                //    nomi No-Intro del gioco (tutte le lingue).
                 std::string url = "https://raw.githubusercontent.com/libretro-thumbnails/"
                                   + repo + "/master/Named_Boxarts/" +
                                   urlEncodePath(base + ".png");
                 ok = updateNetDownload(url, "", dst, "", err, nullptr, cancel);
+                for (size_t ci = 0; !ok && ci < canons.size() && !cancelledNow(); ci++) {
+                    std::string urlC = "https://raw.githubusercontent.com/libretro-thumbnails/"
+                                       + repo + "/master/Named_Boxarts/" +
+                                       urlEncodePath(canons[ci] + ".png");
+                    ok = updateNetDownload(urlC, "", dst, "", err, nullptr, cancel);
+                }
                 if (!ok && !cancelledNow()) {
                     std::string url2 = "https://raw.githubusercontent.com/libretro-thumbnails/"
                                        + repo + "/master/Named_Boxarts/" +
@@ -691,21 +765,6 @@ std::string findCachedCover(const std::string& basePath, const std::string& romP
                         std::string js((std::istreambuf_iterator<char>(lf)),
                                        std::istreambuf_iterator<char>());
                         auto arr = nlohmann::json::parse(js, nullptr, false);
-                        // Query extra: nome canonico da header ROM (lingua reale)
-                        // + quello inglese per lo stesso gioco (per match cross-lingua:
-                        // ROM italiana "Smeraldo" vs repo file inglese "Emerald").
-                        std::string canon, canonEn;
-                        {
-                            RomInfo::Info ri;
-                            if (RomInfo::detect(rom, ri)) {
-                                canon = RomInfo::canonicalName(ri);
-                                // Genera anche il canon inglese per lo stesso gioco
-                                RomInfo::Info riEn = ri;
-                                riEn.lang = "en";
-                                std::string ce = RomInfo::canonicalName(riEn);
-                                if (!ce.empty() && ce != canon) canonEn = ce;
-                            }
-                        }
                         if (!arr.is_discarded() && arr.is_array()) {
                             int best = 0;
                             std::string bestUrl, bestName;
@@ -715,13 +774,9 @@ std::string findCachedCover(const std::string& basePath, const std::string& romP
                                 if (nm.size() < 5 || dl.empty()) continue;
                                 std::string stem = nm.substr(0, nm.size() - 4); // via .png
                                 int s = fuzzyScore(base, stem);
-                                if (!canon.empty()) {
-                                    int s2 = fuzzyScore(canon, stem);
+                                for (const auto& cn : canons) {
+                                    int s2 = fuzzyScore(cn, stem);
                                     if (s2 > s) s = s2;
-                                }
-                                if (!canonEn.empty()) {
-                                    int s3 = fuzzyScore(canonEn, stem);
-                                    if (s3 > s) s = s3;
                                 }
                                 if (s <= best) continue;
                                 // Tiebreak: meno parole = nome piu' pulito.

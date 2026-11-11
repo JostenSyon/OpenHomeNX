@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "led.h"
+#include "es_cover.h"
 #include "species_converter.h"
 #include "i18n.h"
 #include "debug_log.h"
@@ -152,6 +153,11 @@ int main(int argc, char* argv[]) {
     DebugLog::init(basePath);
     std::fprintf(stderr, "ohnx: logger ok\n");
     std::fflush(stderr);
+#ifdef OH_LINUX
+    // Copertina ES (merge gamelist.xml condiviso con le altre port):
+    // idempotente, no-op se tutto c'e'. Dopo DebugLog::init perche' logga li'.
+    esCoverEnsure(basePath);
+#endif
 
     // Language must be known before any UI that shows translated strings
     // (e.g. the bounce "Updating..." card). Detect early — same logic as

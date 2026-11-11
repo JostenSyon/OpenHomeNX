@@ -484,6 +484,27 @@ std::string UI::importedRomPath(GameType game, int occurrence) const {
     return "";
 }
 
+// ROM per il LANCIO: come importedRomPath ma con fallback sulle ALTRE
+// occorrenze dello stesso gioco. Il launch e' un fatto del gioco, non del
+// singolo salvataggio: la ROM che mGBA avvia carica comunque il save
+// accanto a se (stesso file per tutte le occorrenze), quindi ogni tile
+// dello stesso gioco e' lanciabile se ALMENO una occorrenza risolve una
+// ROM. Caso reale (2026-11-11): FR con save in /roms/gba (omonima, ok) e
+// copia del save in ~/.config/retroarch/saves/ che il dir scan non
+// risolveva -> tile senza "Avvia" nemmeno avendo la ROM su disco.
+// NOTA: mai usare questo path per decidere QUALE save aprire — quello
+// resta importedSavePath/importedRomPath dell'occorrenza corrente.
+std::string UI::importedRomPathForLaunch(GameType game, int occurrence) const {
+    std::string rom = importedRomPath(game, occurrence);
+    if (!rom.empty()) return rom;
+    for (const auto& ig : importedGames_) {
+        if (ig.type != game) continue;
+        std::string r = ig.hasSave ? Emulator::findRomForSave(ig.filePath, game) : ig.filePath;
+        if (!r.empty()) return r;
+    }
+    return "";
+}
+
 bool UI::importedIsRomOnly(GameType game, int occurrence) const {
     int seen = 0;
     for (const auto& ig : importedGames_)
@@ -836,6 +857,8 @@ void UI::loadGameIcons() {
         // NS fetch below like every other native title.
         int occ = occCount[game]++;
         std::string romPath = importedCoverKeyPath(game, occ);
+        DebugLog::line("icons: %s occ %d rom '%s'",
+                       gameInfo(game).gameTag, occ, romPath.c_str());
         if (isImportedFile(game) || isGen1File(game) || isGen2File(game) ||
             (isFRLG(game) && !romPath.empty())) {
             std::string cover = Boxart::findCachedCover(basePath_, romPath);
@@ -3363,7 +3386,7 @@ bool UI::isGameLaunchableAt(int idx) {
     if (isTitle) return true;
     ensureMgbaChecked();
     if (mgbaPath_.empty()) return false;
-    return !importedRomPath(g, importedOccurrence(idx)).empty();
+    return !importedRomPathForLaunch(g, importedOccurrence(idx)).empty();
 }
 
 // ---------------------------------------------------------------------------
@@ -3762,8 +3785,10 @@ void UI::requestLaunchGame(bool& running) {
     ensureMgbaChecked();
     if (mgbaPath_.empty()) return;
     int occ = importedOccurrence(gameSelCursor_);
-    std::string romPath = importedRomPath(g, occ);
-    if (romPath.empty()) return; // nessuna rom risolvibile per questa occorrenza
+    // Fallback cross-occorrenza: il launch e' del gioco, non del save
+    // (vedi importedRomPathForLaunch).
+    std::string romPath = importedRomPathForLaunch(g, occ);
+    if (romPath.empty()) return; // nessuna rom risolvibile per questo gioco
     if (!showConfirmDialog(i18n::get(StrKey::LaunchGameTitle),
                             i18n::fmt(StrKey::LaunchGameConfirm, gameDisplayNameOf(g))))
         return;

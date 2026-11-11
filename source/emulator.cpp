@@ -5,6 +5,7 @@
                          // da receive/scan, qui NON se ne duplica una
 #include <sys/stat.h>
 #include <dirent.h>
+#include <set>
 #include <vector>
 #include <switch.h>
 
@@ -122,19 +123,37 @@ std::string findRomForSave(const std::string& savePath, GameType g) {
     // risolta e' la stessa del layout classico, quindi le chiavi cache
     // copertina (cache/covers/<sys>/<stem>.png) restano IDENTICHE: nessuna
     // copia di file, nessun percorso parallelo per il boxart.
+    //
+    // BUG (2026-11-11, trovato col log device): qui si passava a romInDir
+    // il base come FULL PATH ("/home/ark/.../Nome"), ma romInDir si
+    // aspetta il NOME FILE nudo — costruisce dir+base+ext e confronta lo
+    // stem case-insensitive: candidato invalido e match mai vero. Il dir
+    // scan non ha MAI risolto nulla su nessuna piattaforma (il caso
+    // copertine RBY funzionava via fallback save-key, non qui). Fix: stem.
     std::string sys = sysFolderForUpload(g);
+    std::string stem = fileName(base); // solo il nome, senza dir
     std::string hit;
 #ifdef OH_LINUX
-    if (!sys.empty()) hit = romInDir(std::string(romsDir()) + sys, base, exts);
+    if (!sys.empty()) hit = romInDir(std::string(romsDir()) + sys, stem, exts);
     // Layout non standard: ROM sparse direttamente in /roms/.
-    if (hit.empty()) hit = romInDir(romsDir(), base, exts);
+    if (hit.empty()) hit = romInDir(romsDir(), stem, exts);
 #else
     // Switch: sdmc:/roms/ piatto.
-    hit = romInDir(romsDir(), base, exts);
+    hit = romInDir(romsDir(), stem, exts);
 #endif
     if (!hit.empty())
         DebugLog::line("findRomForSave: ROM '%s' trovata via dir scan (save %s)",
                        hit.c_str(), savePath.c_str());
+    else {
+        // Diagnostica miss, UNA volta per save: findRomForSave gira ad ogni
+        // draw della barra di stato, un log per-frame sarebbe spam. Serve a
+        // capire i casi reali tipo il save FR in ~/.config/retroarch/saves/
+        // che non risolveva la ROM in /roms/gba (2026-11-11).
+        static std::set<std::string> loggedMiss;
+        if (loggedMiss.insert(savePath).second)
+            DebugLog::line("findRomForSave: miss (save %s, sys '%s', romsDir '%s')",
+                           savePath.c_str(), sys.c_str(), romsDir().c_str());
+    }
     return hit;
 }
 

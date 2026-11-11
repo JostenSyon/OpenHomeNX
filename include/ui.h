@@ -737,6 +737,10 @@ private:
     // (requestLaunchGame/isGameLaunchableAt) resolve the ROM from, so they
     // can never drift onto two different files for the same tile.
     std::string importedRomPath(GameType game, int occurrence = 0) const;
+    // Per il LANCIO: ROM dell'occorrenza corrente o, in fallback, di una
+    // qualsiasi altra occorrenza dello stesso gioco (il launch e' del
+    // gioco, non del save). Mai per decidere quale save aprire.
+    std::string importedRomPathForLaunch(GameType game, int occurrence = 0) const;
     // Copertina: ROM se c'e', altrimenti il save per Gen1/Gen2 senza ROM.
     // Mai per il lancio (un save non e' una ROM).
     std::string importedCoverKeyPath(GameType game, int occurrence = 0) const;
