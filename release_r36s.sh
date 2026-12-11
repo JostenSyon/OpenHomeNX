@@ -34,6 +34,27 @@ printf '{\n  "version": "%s",\n  "nro": "%s",\n  "sha256": "%s"\n}\n' \
 echo "release_r36s -> dist/ (v$VERSION)"; cat dist/latest-r36s.json
 echo ""
 
+# manifest.json per R36S Store: stesso passo di latest-r36s.json, cosi' versione
+# e sha256 coincidono con lo zip vero. url = asset della Release GitHub v$VERSION.
+cat > dist/manifest.json <<EOF
+{
+  "id": "openhomenx",
+  "name": "OpenHomeNX",
+  "version": "$VERSION",
+  "description": "Gestisci box, banche, save e pokedex dei giochi Pokemon con cover, backup e sync. Port di OpenHome/pkHouse per R36S.",
+  "author": "JostenSyon",
+  "type": "root",
+  "launcher": "roms/ports/OpenHomeNX.sh",
+  "icon": "roms/ports/openhomenx/screenshot.png",
+  "version_file": "roms/ports/openhomenx/version.txt",
+  "url": "https://github.com/JostenSyon/OpenHomeNX/releases/download/v$VERSION/$ZIP",
+  "sha256": "$SHA",
+  "license": "GPL-3.0",
+  "source": "https://github.com/JostenSyon/OpenHomeNX"
+}
+EOF
+echo "manifest R36S Store -> dist/manifest.json"
+
 if [ "$1" = "serve" ]; then
   OLD=$(lsof -tiTCP:8000 -sTCP:LISTEN 2>/dev/null | head -1)
   if [ -n "$OLD" ]; then

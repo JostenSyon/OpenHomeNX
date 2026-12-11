@@ -46,6 +46,9 @@ if [ "$PORT" = "1" ]; then
   cp "$PROJ/tools/OpenHomeNX.sh" "$PKG/roms/ports/OpenHomeNX.sh"
   cp "$TOPDIR/port-meta/port.json" "$TOPDIR/port-meta/README.md" "$PKG/roms/ports/openhomenx/"
   cp "$PROJ/romfs/splash.png" "$PKG/roms/ports/openhomenx/screenshot.png"
+  # Versione installata: la legge R36S Store (anche se l'app si aggiorna da sola
+  # con unzip -o, il file viaggia nello stesso zip e si aggiorna con lei).
+  printf '%s\n' "$VERSION" > "$PKG/roms/ports/openhomenx/version.txt"
   chmod +x "$PKG/roms/ports/openhomenx/OpenHomeNX" "$PKG/roms/ports/OpenHomeNX.sh"
   OUT_ZIP="$OUT_DIR/OpenHomeNX-port-v$VERSION.zip"
 else
