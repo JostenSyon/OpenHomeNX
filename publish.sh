@@ -16,6 +16,7 @@
 #   ./publish.sh --prerelease    -> pubblica come pre-release (canale beta)
 #   ./publish.sh --stable        -> pubblica come release stabile (Latest)
 #   ./publish.sh ... --allow-debug   -> consente anche una build debug (sconsigliato)
+#   ./publish.sh ... --notes FILE    -> note scritte a mano invece del log git
 #   ./publish.sh ... --store DIR     -> copia anche il manifest nel repo dello Store
 #                                       (DIR/apps/openhomenx/manifest.json)
 #
@@ -28,12 +29,14 @@ die() { echo "ERRORE: $*"; exit 1; }
 MODE=""
 ALLOW_DEBUG=0
 STORE_DIR=""
+NOTES_FILE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --prerelease) MODE="prerelease"; shift ;;
     --stable)     MODE="stable"; shift ;;
     --allow-debug) ALLOW_DEBUG=1; shift ;;
     --store)      STORE_DIR="${2:-}"; [ -n "$STORE_DIR" ] || die "--store vuole una directory"; shift 2 ;;
+    --notes)      NOTES_FILE="${2:-}"; [ -f "$NOTES_FILE" ] || die "--notes: file non trovato: $NOTES_FILE"; shift 2 ;;
     -h|--help)    sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "opzione sconosciuta: $1 (vedi --help)"; exit 2 ;;
   esac
@@ -107,16 +110,20 @@ if gh release view "$TAG" > /dev/null 2>&1; then
 fi
 
 NOTES="$TMPD/notes.md"
-PREV="$(git describe --tags --abbrev=0 2>/dev/null || true)"
-{
-  echo "OpenHomeNX $VERSION"
-  echo
-  if [ -n "$PREV" ]; then
-    git log --no-merges --pretty='- %s' "$PREV"..HEAD
-  else
-    git log --no-merges --pretty='- %s' -20
-  fi
-} > "$NOTES"
+if [ -n "$NOTES_FILE" ]; then
+  cp "$NOTES_FILE" "$NOTES"
+else
+  PREV="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+  {
+    echo "OpenHomeNX $VERSION"
+    echo
+    if [ -n "$PREV" ]; then
+      git log --no-merges --pretty='- %s' "$PREV"..HEAD
+    else
+      git log --no-merges --pretty='- %s' -20
+    fi
+  } > "$NOTES"
+fi
 
 echo ""
 echo "==> $TAG  ($([ -n "$MODE" ] && [ "$MODE" = stable ] && echo "release stabile" || echo "pre-release"))"
@@ -132,7 +139,9 @@ if [ -z "$MODE" ]; then
   exit 0
 fi
 
-ARGS=(--title "OpenHomeNX $TAG" --notes-file "$NOTES")
+# --target HEAD: senza, gh tagga il branch di default e la release finirebbe
+# su un commit che non contiene nemmeno il codice dei binari allegati.
+ARGS=(--title "OpenHomeNX $TAG" --notes-file "$NOTES" --target "$(git rev-parse HEAD)")
 if [ "$MODE" = "prerelease" ]; then ARGS+=(--prerelease); fi
 
 gh release create "$TAG" "${ARGS[@]}" \
