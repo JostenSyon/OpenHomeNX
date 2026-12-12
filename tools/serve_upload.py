@@ -139,18 +139,38 @@ if __name__ == "__main__":
 
         lip = _lan_ip()
         hostname = _socket.gethostname().split(".")[0]
+        # gethostname() su macOS e' gia' "Mac.fritz.box"/"Mac.local": il
+        # server deve finire con UN solo ".local" (con ":8000" il doppio
+        # suffisso ".local.local" non risolve per i client che seguono SRV).
+        fqdn = _socket.gethostname()
+        if fqdn.endswith("."):
+            fqdn = fqdn[:-1]
+        if fqdn.lower().endswith(".local"):
+            fqdn = fqdn[:-len(".local")]
         svc = ServiceInfo(
             "_ohnx-sync._tcp.local.",
             "OHNX-Update-%s._ohnx-sync._tcp.local." % hostname,
             addresses=[_socket.inet_aton(lip)] if lip else None,
             port=port,
             properties={"v": "1", "api": "/", "role": "update", "dev": hostname},
-            server=_socket.gethostname() + ".local.",
+            server=fqdn + ".local.",
         )
         zc = Zeroconf()
         zc.register_service(svc)
         print(f"[mdns] _ohnx-sync._tcp pubblicato (role=update, porta {port})")
     except ImportError:
+        # Su macOS il python di Homebrew e' "externally managed" (pip install
+        # rifiutata) e un upgrade di python fa sparire zeroconf: senza publish
+        # il "cerca" dell'app non trova piu' questo server, in silenzio.
+        # Se c'e' il venv dell'hub (zeroconf gia' pinnato) ci si ri-esegue
+        # con quello; OHNX_SERVE_REEXEC evita il loop se manca anche li'.
+        alt = pathlib.Path(__file__).parent.parent / "ohnx-hub" / ".venv" / "bin" / "python"
+        if alt.exists() and os.environ.get("OHNX_SERVE_REEXEC") != "1":
+            os.environ["OHNX_SERVE_REEXEC"] = "1"
+            print(f"[mdns] zeroconf assente in {sys.executable}: riavvio con {alt}")
+            # "-u": senza, il processo ri-eseguito bufferizza stdout su file e
+            # i log del server (compreso il publish mDNS) restano invisibili.
+            os.execv(str(alt), [str(alt), "-u", os.path.abspath(__file__)] + sys.argv[1:])
         print("[mdns] zeroconf assente, nessun publish (pip install zeroconf per abilitarlo)")
         zc = None
     except Exception as e:
