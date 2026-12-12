@@ -294,6 +294,40 @@ int mirrorReceived(const std::string& receivedPath, GameType type,
     }
     return written;
 }
+
+// Copia locale atomica (scrittura su <dst>.ohx-tmp + rename). Usata per
+// allineare copie locali diverse dello stesso save (es. /roms/<sys> e la
+// cartella save dell'emulatore): mai lasciare il dst troncato se la
+// scrittura muore a meta' (SD piena, spegnimento). Non tocca l'origine.
+bool copyLocalFile(const std::string& src, const std::string& dst) {
+    if (src.empty() || dst.empty()) return false;
+    if (src == dst) return true;
+    std::ifstream in(src, std::ios::binary);
+    if (!in.is_open()) {
+        DebugLog::line("remote sync: copia locale, sorgente illeggibile %s", src.c_str());
+        return false;
+    }
+    std::string tmp = dst + ".ohx-tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out.is_open()) {
+            DebugLog::line("remote sync: copia locale, impossibile scrivere %s", tmp.c_str());
+            return false;
+        }
+        out << in.rdbuf();
+        if (!out.good()) {
+            DebugLog::line("remote sync: copia locale FALLITA %s -> %s", src.c_str(), dst.c_str());
+            std::remove(tmp.c_str());
+            return false;
+        }
+    }
+    if (std::rename(tmp.c_str(), dst.c_str()) != 0) {
+        DebugLog::line("remote sync: copia locale rename fallito %s (errno=%d)", dst.c_str(), errno);
+        std::remove(tmp.c_str());
+        return false;
+    }
+    return true;
+}
 } // namespace
 
 void UI::drawSyncStroke(int x1, int y1, int x2, int y2, SDL_Color col) {
@@ -552,13 +586,34 @@ int UI::pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates,
                 if (r >= 0) st[(size_t)r].store(v, std::memory_order_release);
             };
             if (!c.hasLocal && !c.hasRemoteSave) {
-                setRow(0, RS_SKIP);
+                for (size_t k = 0; k < lc.size(); k++) setRow(k, RS_SKIP);
+                if (lc.empty()) setRow(0, RS_SKIP);
             } else if (!c.playerIsLocal) {
                 // Variante di un altro giocatore: nessun download di controllo
                 // (non e' una copia con cui sincronizzarsi), riga con lucchetto.
-                setRow(0, RS_SKIP);
+                for (size_t k = 0; k < lc.size(); k++) setRow(k, RS_SKIP);
+                if (lc.empty()) setRow(0, RS_SKIP);
             } else if (c.hasLocal && !c.hasRemoteSave) {
-                setRow(0, (lc.empty() || lc[0].path.empty()) ? RS_ERROR : RS_ONLY_LOCAL);
+                // Solo locale: nessun remoto da confrontare. Tutte le copie
+                // sono "da inviare"; se ce n'e' piu' di una il confronto e'
+                // interno, sul CONTENUTO (playtime -> Pokedex), cosi' si vede
+                // subito quale copia e' avanti e quale verra' allineata.
+                SaveFingerprint baseFp;
+                if (!lc.empty() && !lc[0].path.empty())
+                    baseFp = syncFingerprintFile(lc[0].path, lc[0].type);
+                for (size_t k = 0; k < lc.size(); k++) {
+                    if (lc[k].path.empty()) { setRow(k, RS_SKIP); continue; }
+                    if (k == 0) { setRow(k, RS_ONLY_LOCAL); continue; }
+                    FILE* f = std::fopen(lc[k].path.c_str(), "rb");
+                    if (!f) { setRow(k, RS_SKIP); continue; }
+                    std::fclose(f);
+                    SaveFingerprint sf = syncFingerprintFile(lc[k].path, lc[k].type);
+                    FpVerdict v = syncCompareFp(sf, baseFp);
+                    setRow(k, v == FpVerdict::LocalNewer ? RS_LOCAL_NEWER
+                              : v == FpVerdict::RemoteNewer ? RS_REMOTE_NEWER
+                                                            : RS_ONLY_LOCAL);
+                }
+                if (lc.empty()) setRow(0, RS_ERROR);
             } else if (!c.hasLocal && c.hasRemoteSave) {
                 setRow(0, RS_ONLY_REMOTE);
             } else if (lc.empty() || lc[0].path.empty()) {
@@ -1200,7 +1255,22 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
     // Fase 1: piano (nessun trasferimento ancora). Cancellabile con B
     // a ogni candidato: i download di controllo su WiFi instabile possono
     // prendere 8s l'uno (visto su R36S, sembrava un freeze).
+    //
+    // CHI HA I PROGRESSI PIU' AVANTI (2026-12-12) -- ogni copia dello stesso
+    // save conta: la primaria e le ombre in altre cartelle (es. /roms/<sys> e
+    // la cartella save dell'emulatore). Il criterio e' SOLO il contenuto:
+    // tempo di gioco e poi Pokedex (syncFingerprint). La data del file non si
+    // guarda mai: un save ricopiato (USB, backup, emulatore che riscrive) ha
+    // mtime nuovo e contenuto vecchio. Vince la copia piu' avanti e TUTTE le
+    // altre -- remota compresa -- ricevono quel contenuto: le copie locali
+    // convergono sempre e non capita piu' "niente da sincronizzare" con una
+    // copia diversa rimasta in giro.
     std::vector<BulkItem> plan;
+    // Ogni tmp creato qui (save nativo risolto, remoto scaricato) va tolto
+    // alla fine anche se nessun item del piano lo referenzia: prima bastava
+    // un'ombra "pari" o un remoto identico per lasciare file orfani in
+    // remote_sync_tmp/.
+    std::vector<std::string> bulkTmps;
     int skipped = 0;
     bool planAborted = false;
     int ci = -1;
@@ -1220,9 +1290,13 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
             planAborted = true;
             break;
         }
-        BulkItem it;
-        it.c = c;
         const char* tag = gameInfo(c.type).gameTag;
+        // Chiave unica per i tmp di QUESTO candidato: il gameTag da solo
+        // collide (FR e LG sono entrambi "FRLG") e il piano viene eseguito
+        // dopo averlo costruito tutto, quindi due candidati si
+        // sovrascriverebbero il file temporaneo -- con il rischio di
+        // copiare il contenuto di un gioco dentro il save dell'altro.
+        const std::string candKey = std::to_string(ci) + "_" + tag;
         if (!c.playerIsLocal) {
             DebugLog::line("remote sync: bulk, %s di '%s' non e' di questo giocatore, salto",
                            tag, c.playerLabel.c_str());
@@ -1231,34 +1305,163 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
             continue;
         }
         if (!c.hasLocal && !c.hasRemoteSave) { skipped++; continue; }
+
+        BulkItem it;
+        it.c = c;
+        const bool primaryNative = c.hasLocal && c.localPath.rfind("save:/", 0) == 0;
         if (c.hasLocal) {
-            if (c.localPath.rfind("save:/", 0) == 0) {
-                it.localResolved = resolveSwitch(c.type, tag, "");
+            if (primaryNative) {
+                it.localResolved = resolveSwitch(c.type, candKey, "");
                 if (it.localResolved.empty()) {
                     DebugLog::line("remote sync: bulk, %s locale non leggibile, salto", tag);
                     skipped++;
+                    pStates[(size_t)ci] = RS_SKIP;
                     continue;
                 }
+                it.nativeWrite = true;
+                bulkTmps.push_back(it.localResolved);
             } else {
                 it.localResolved = c.localPath;
             }
         }
+        const std::string primaryPath = it.localResolved;
+
+        // Copie locali dello stesso save (ombre: stesso gruppo, altro path).
+        // Raccolte una volta e usate in entrambi i casi (solo locale e
+        // entrambi i lati): servono anche per allineare le cartelle tra loro.
+        struct ShadowCopy {
+            std::string path;
+            GameType type;
+            bool nativeWrite = false;
+            SaveFingerprint fp;
+            bool fpRead = false;
+        };
+        std::vector<ShadowCopy> shadows;
+        {
+            int shadowIdx = 0;
+            for (const auto& lg : localGames) {
+                if (lg.filePath == c.localPath) continue;
+                if (!sameSaveGroup(lg.type, c.type)) continue;
+                ShadowCopy sc;
+                sc.path = lg.filePath;
+                sc.type = lg.type;
+                sc.nativeWrite = lg.filePath.rfind("save:/", 0) == 0 || lg.sourceTag == "Switch";
+                if (sc.path.rfind("save:/", 0) == 0) {
+                    sc.path = resolveSwitch(sc.type, candKey, "_s" + std::to_string(shadowIdx++));
+                    if (sc.path.empty()) {
+                        DebugLog::line("remote sync: bulk, %s (copia) non leggibile, salto", tag);
+                        continue;
+                    }
+                    bulkTmps.push_back(sc.path);
+                } else {
+                    FILE* f = std::fopen(sc.path.c_str(), "rb");
+                    if (!f) continue;
+                    std::fclose(f);
+                }
+                shadows.push_back(sc);
+            }
+        }
+        auto fpOf = [](ShadowCopy& sc) -> const SaveFingerprint& {
+            if (!sc.fpRead) {
+                sc.fp = syncFingerprintFile(sc.path, sc.type);
+                sc.fpRead = true;
+            }
+            return sc.fp;
+        };
+        // Allinea una copia locale al contenuto vincente: autoDir 3 = copia
+        // di file (nessuna rete); save nativo Switch = scrittura nel mount
+        // (autoDir 2 + nativeWrite, mai un path "save:/..." diretto).
+        auto addAlign = [&](const std::string& src, const std::string& dstPath,
+                            GameType dstType, bool dstNative, bool mirror, const char* why) {
+            if (src.empty()) return;
+            if (!dstNative && (dstPath.empty() || dstPath == src)) return;
+            BulkItem sh;
+            sh.c = c;
+            sh.c.type = dstType;
+            sh.localResolved = dstNative ? c.localPath : dstPath;
+            sh.copyFrom = src;
+            sh.downDest = dstPath;
+            sh.nativeWrite = dstNative;
+            sh.mirror = mirror;
+            sh.autoDir = dstNative ? 2 : 3;
+            const bool primaryDst = dstNative ? (dstType == c.type) : (dstPath == primaryPath);
+            sh.origin = primaryDst ? "" : " (copia)";
+            sh.verdict = FpVerdict::RemoteNewer;
+            plan.push_back(sh);
+            DebugLog::line("remote sync: bulk, %s allineo %s -> %s (%s)", tag, src.c_str(),
+                           dstNative ? "<save nativo>" : dstPath.c_str(), why);
+        };
+
         if (c.hasLocal && !c.hasRemoteSave) {
+            // Nessun remoto: la copia da inviare e' quella con piu'
+            // progressi (contenuto, non data); le altre copie locali
+            // vengono allineate a lei.
+            std::string bestPath = primaryPath;
+            SaveFingerprint bestFp = syncFingerprintFile(bestPath, c.type);
+            bool bestValid = bestFp.valid;
+            for (auto& sc : shadows) {
+                const SaveFingerprint& sf = fpOf(sc);
+                if (!sf.valid) {
+                    DebugLog::line("remote sync: bulk, %s (copia) progressi non leggibili, non tocco", tag);
+                    continue;
+                }
+                if (!bestValid) {
+                    bestPath = sc.path;
+                    bestFp = sf;
+                    bestValid = true;
+                    continue;
+                }
+                FpVerdict v = syncCompareFp(sf, bestFp);
+                if (v == FpVerdict::DifferentPlayer) {
+                    DebugLog::line("remote sync: bulk, %s (copia) di un altro giocatore, non tocco", tag);
+                    continue;
+                }
+                if (v == FpVerdict::LocalNewer) {
+                    bestPath = sc.path;
+                    bestFp = sf;
+                }
+            }
             it.autoDir = 1;
+            it.localResolved = bestPath;
+            // Nome sull'hub: dal path VERO della copia; se la copia scelta e'
+            // un save nativo Switch il path e' solo un tmp di lavoro
+            // ("<n>_<tag>_bulk_switch.tmp"), quindi il nome viene dal gioco --
+            // altrimenti sull'hub finiva un file chiamato col nome del tmp.
+            std::string upBase = baseOf(bestPath);
+            if (bestPath.rfind(tmpDir, 0) == 0 || bestPath == c.localPath) {
+                upBase = c.remoteRomBaseName.empty() ? std::string(gameInfo(c.type).displayName)
+                                                     : c.remoteRomBaseName;
+            }
+            for (char& ch : upBase)
+                if (ch == '/' || ch == '\\' || ch == ':') ch = '_';
             it.upDest = c.remoteDir +
-                        playerKeyedSaveName(baseOf(it.localResolved), remoteExtFor(c.type),
-                                            c.playerKey);
-            DebugLog::line("remote sync: bulk, %s solo locale -> invio", tag);
+                        playerKeyedSaveName(upBase, remoteExtFor(c.type), c.playerKey);
             plan.push_back(it);
+            DebugLog::line("remote sync: bulk, %s solo locale -> invio la copia piu' avanti "
+                           "(PT=%ld dex=%d, %s)", tag, bestFp.playSeconds, bestFp.dexCaught,
+                           bestValid ? (bestPath == primaryPath ? "primaria" : "copia")
+                                     : "progressi non leggibili");
+            if (bestValid) {
+                if (primaryNative) {
+                    if (c.localPath != bestPath)
+                        addAlign(bestPath, c.localPath, c.type, true, false, "solo locale");
+                } else if (primaryPath != bestPath) {
+                    addAlign(bestPath, primaryPath, c.type, false, true, "solo locale");
+                }
+                for (auto& sc : shadows) {
+                    if (sc.path == bestPath) continue;
+                    if (syncCompareFp(fpOf(sc), bestFp) != FpVerdict::RemoteNewer) continue;
+                    addAlign(bestPath, sc.path, sc.type, sc.nativeWrite, false, "solo locale");
+                }
+            }
         } else if (!c.hasLocal && c.hasRemoteSave) {
+            // Solo remoto: ricevo nella prima destinazione abilitata e (nel
+            // ramo dir==2) specchio nelle altre. Base del nome: dal VERO nome
+            // remoto -- il gameTag collide tra FR e LG -- senza la coda
+            // @OT-TID, perche' sul dispositivo il save deve avere il nome
+            // della ROM (l'identita' sta nel file, non nel nome).
             bool fileBacked = isFRLG(c.type) || isImportedFile(c.type) || isGen1File(c.type) ||
                               isGen2File(c.type) || isGen4File(c.type) || isGen5File(c.type);
-            // Destinazione PRIMARIA = prima di receiveDestDirs(): canonica RA
-            // (<raDir>/<sys>, dov'e' che legge l'emulatore) oppure /roms/<sys>.
-            // Le altre destinazioni abilitate seguono dopo la ricezione con
-            // mirrorReceived() (vedi execution, dir == 2). Base: dal
-            // remoteSavePath vero (il gameTag collide tra FR e LG!). Ext
-            // locale per piattaforma (.sav Switch, .srm/.dsv R36S).
             std::string destDir;
             if (fileBacked) {
                 std::vector<std::string> dests = receiveDestDirs(c.type, importPaths_);
@@ -1272,117 +1475,157 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
                 destDir = importPaths_.empty() ? (basePath_ + "import/") : importPaths_.front().path;
             }
             if (!destDir.empty() && destDir.back() != '/') destDir += "/";
-            std::string base = baseOf(c.remoteSavePath);
+            std::string base = playerSaveBaseName(baseOf(c.remoteSavePath));
             if (base.empty())
                 base = c.remoteRomBaseName.empty() ? std::string(gameInfo(c.type).gameTag)
                                                    : c.remoteRomBaseName;
             for (char& ch : base) if (ch == '/' || ch == '\\') ch = '_';
             it.autoDir = 2;
+            it.mirror = true;
             it.downDest = destDir + base + localSaveExt(c.type);
             DebugLog::line("remote sync: bulk, %s solo remoto -> ricevo %s", tag,
                            it.downDest.c_str());
             plan.push_back(it);
         } else {
-            // Entrambi i lati: prima lo sha (niente download se identici),
-            // poi fingerprint e verdetto.
-            if (syncSameSha(it.localResolved, c.remoteSaveSha)) {
-                DebugLog::line("remote sync: bulk, %s sha identico, niente download", tag);
-                skipped++;
-                continue;
+            // Entrambi i lati. Contenuto del remoto: scaricato una volta
+            // sola, a meno che una copia locale abbia gia' lo stesso sha
+            // (stesso contenuto, zero rete).
+            SaveFingerprint curRemote;
+            std::string curRemoteFile; // file locale col contenuto del remoto
+            const bool primarySame = syncSameSha(it.localResolved, c.remoteSaveSha);
+            if (primarySame) {
+                curRemote = syncFingerprintFile(it.localResolved, c.type);
+                curRemoteFile = it.localResolved;
+                DebugLog::line("remote sync: bulk, %s primaria sha identico al remoto, niente download", tag);
+            } else {
+                it.remoteTmp = tmpDir + candKey + "_bulk_check.tmp";
+                bulkTmps.push_back(it.remoteTmp);
+                std::string derr;
+                if (!netCall([&]() { return remoteSyncDownload(host, token, c.remoteSavePath, it.remoteTmp, derr); })) {
+                    DebugLog::line("remote sync: bulk, %s download controllo fallito: %s", tag, derr.c_str());
+                    skipped++;
+                    continue;
+                }
+                curRemote = syncFingerprintFile(it.remoteTmp, c.type);
+                curRemoteFile = it.remoteTmp;
             }
-            it.remoteTmp = tmpDir + std::string(tag) + "_bulk_check.tmp";
-            std::string derr;
-            if (!netCall([&]() { return remoteSyncDownload(host, token, c.remoteSavePath, it.remoteTmp, derr); })) {
-                DebugLog::line("remote sync: bulk, %s download controllo fallito: %s", tag, derr.c_str());
-                skipped++;
-                continue;
-            }
-            SaveFingerprint lf = syncFingerprintFile(it.localResolved, c.type);
-            SaveFingerprint rf = syncFingerprintFile(it.remoteTmp, c.type);
-            it.fpLocal = lf;
-            it.fpRemote = rf;
-            if (c.localPath.rfind("save:/", 0) != 0) {
+            it.fpRemote = curRemote;
+            SaveFingerprint primaryFp =
+                primarySame && curRemote.valid ? curRemote : syncFingerprintFile(it.localResolved, c.type);
+            it.fpLocal = primaryFp;
+            if (!primaryNative) {
                 struct stat st;
                 if (stat(it.localResolved.c_str(), &st) == 0)
                     it.localMtime = (long long)st.st_mtime;
             }
-            it.verdict = syncCompareFp(lf, rf);
-            DebugLog::line("remote sync: bulk, %s OT=%s/%s PT=%ld/%ld dex=%d/%d => %s", tag,
-                           lf.ot.c_str(), rf.ot.c_str(), lf.playSeconds, rf.playSeconds,
-                           lf.dexCaught, rf.dexCaught, syncFpVerdictName(it.verdict));
-            // Remoto corrente per gli oscurati: se il primario carichera',
-            // loro si confrontano col nuovo (convergenza, mai race).
-            SaveFingerprint curRemote = rf;
-            if (it.verdict == FpVerdict::Equal) { skipped++; continue; }
-            if (it.verdict == FpVerdict::LocalNewer) {
-                it.autoDir = 1;
-                it.upDest = c.remoteSavePath;
-                curRemote = lf;
-                plan.push_back(it);
-            } else if (it.verdict == FpVerdict::RemoteNewer) {
-                it.autoDir = 2;
-                it.downDest = it.localResolved;
-                plan.push_back(it);
-            } else {
-                it.conflict = true;
-                plan.push_back(it);
-            }
-            // Oscurati: stesso gruppo, altro path (es. nativo + sdmc).
-            // Stesse regole del primario, in piu' righe di piano (conflitti
-            // compresi, marcati " (copia)"): cosi' converge ogni copia.
-            int shadowIdx = 0;
-            for (const auto& lg : localGames) {
-                if (lg.filePath == c.localPath) continue;
-                if (!sameSaveGroup(lg.type, c.type)) continue;
-                std::string spath = lg.filePath;
-                if (spath.rfind("save:/", 0) == 0) {
-                    spath = resolveSwitch(lg.type, tag, "_s" + std::to_string(shadowIdx++));
-                    if (spath.empty()) {
-                        DebugLog::line("remote sync: bulk, %s (copia) non leggibile, salto", tag);
-                        continue;
-                    }
-                } else {
-                    FILE* f = std::fopen(spath.c_str(), "rb");
-                    if (!f) continue;
-                    std::fclose(f);
-                }
-                if (syncSameSha(spath, c.remoteSaveSha)) {
-                    DebugLog::line("remote sync: bulk, %s (copia) sha identico, skip", tag);
+
+            // Pool: il contenuto del remoto (vincente di partenza, indice
+            // -1 in "winner") + le copie locali dello stesso giocatore.
+            // Progressi non leggibili o di un altro giocatore = fuori dal
+            // pool, mai toccate.
+            struct GroupCopy {
+                std::string path;
+                GameType type;
+                SaveFingerprint fp;
+                bool nativeWrite;
+                bool isPrimary;
+            };
+            std::vector<GroupCopy> copies;
+            copies.push_back({it.localResolved, c.type, primaryFp, it.nativeWrite, true});
+            for (auto& sc : shadows) {
+                if (syncSameSha(sc.path, c.remoteSaveSha)) {
+                    DebugLog::line("remote sync: bulk, %s (copia) sha identico al remoto, skip", tag);
                     continue;
                 }
-                SaveFingerprint sf = syncFingerprintFile(spath, lg.type);
-                FpVerdict sv = syncCompareFp(sf, curRemote);
-                DebugLog::line("remote sync: bulk, %s (copia) OT=%s PT=%ld dex=%d => %s", tag,
-                               sf.ot.c_str(), sf.playSeconds, sf.dexCaught,
-                               syncFpVerdictName(sv));
-                if (sv == FpVerdict::Equal) continue;
-                BulkItem sh;
-                sh.c = c;
-                sh.c.type = lg.type;
-                sh.localResolved = spath;
-                sh.remoteTmp = it.remoteTmp; // condiviso, pulizia una volta sola
-                sh.fpLocal = sf;
-                sh.fpRemote = rf;
-                sh.verdict = sv;
-                sh.origin = " (copia)";
-                if (spath.rfind("save:/", 0) != 0 && lg.filePath.rfind("save:/", 0) != 0) {
-                    struct stat st;
-                    if (stat(spath.c_str(), &st) == 0)
-                        sh.localMtime = (long long)st.st_mtime;
+                copies.push_back({sc.path, sc.type, fpOf(sc), sc.nativeWrite, false});
+            }
+
+            const bool orderable = curRemote.valid;
+            int winner = -1;
+            if (!orderable) {
+                DebugLog::line("remote sync: bulk, %s progressi del remoto non leggibili: decide l'utente", tag);
+            } else {
+                for (size_t k = 0; k < copies.size(); k++) {
+                    GroupCopy& g = copies[k];
+                    if (!g.fp.valid) {
+                        if (g.isPrimary)
+                            DebugLog::line("remote sync: bulk, %s progressi locali non leggibili", tag);
+                        continue;
+                    }
+                    const SaveFingerprint& ref = winner < 0 ? curRemote : copies[(size_t)winner].fp;
+                    FpVerdict v = syncCompareFp(g.fp, ref);
+                    if (v == FpVerdict::DifferentPlayer) {
+                        DebugLog::line("remote sync: bulk, %s %s di un altro giocatore, non tocco", tag,
+                                       g.isPrimary ? "primaria" : "(copia)");
+                        g.fp.valid = false; // mai scrivere sopra un'altra partita
+                        continue;
+                    }
+                    if (v == FpVerdict::LocalNewer) winner = (int)k;
                 }
-                if (sv == FpVerdict::LocalNewer) {
-                    sh.autoDir = 1;
-                    sh.upDest = c.remoteSavePath;
-                    curRemote = sf;
-                    plan.push_back(sh);
-                } else if (sv == FpVerdict::RemoteNewer) {
-                    sh.autoDir = 2;
-                    sh.downDest = spath;
-                    plan.push_back(sh);
+            }
+            const bool primaryConflict =
+                !orderable || !primaryFp.valid ||
+                (curRemote.valid &&
+                 syncCompareFp(primaryFp, curRemote) == FpVerdict::DifferentPlayer);
+            if (primaryConflict) {
+                // Nessun ordinamento sicuro: conflitto bloccante, decide
+                // l'utente (come sempre). Le ombre non si toccano.
+                it.conflict = true;
+                it.verdict = (primaryFp.valid && curRemote.valid)
+                                 ? syncCompareFp(primaryFp, curRemote)
+                                 : FpVerdict::Unknown;
+                DebugLog::line("remote sync: bulk, %s conflitto (%s)", tag,
+                               syncFpVerdictName(it.verdict));
+                plan.push_back(it);
+                continue;
+            }
+
+            const SaveFingerprint& winFp = winner < 0 ? curRemote : copies[(size_t)winner].fp;
+            const std::string winFile = winner < 0 ? curRemoteFile : copies[(size_t)winner].path;
+            const char* winName = winner < 0
+                                      ? "remoto"
+                                      : (copies[(size_t)winner].isPrimary ? "primaria" : "copia locale");
+            DebugLog::line("remote sync: bulk, %s contenuto piu' avanti: %s (PT=%ld dex=%d)",
+                           tag, winName, winFp.playSeconds, winFp.dexCaught);
+            // 1) Se il contenuto vincente e' locale, va inviato -- una volta
+            //    sola, e solo se non e' gia' equivalente al remoto.
+            if (winner >= 0 && syncCompareFp(winFp, curRemote) != FpVerdict::Equal) {
+                if (copies[(size_t)winner].isPrimary) {
+                    it.autoDir = 1;
+                    it.upDest = c.remoteSavePath;
+                    it.verdict = FpVerdict::LocalNewer;
+                    plan.push_back(it);
                 } else {
-                    sh.conflict = true;
-                    plan.push_back(sh);
+                    BulkItem up;
+                    up.c = c;
+                    up.c.type = copies[(size_t)winner].type;
+                    up.localResolved = winFile;
+                    up.autoDir = 1;
+                    up.upDest = c.remoteSavePath;
+                    up.verdict = FpVerdict::LocalNewer;
+                    up.fpLocal = winFp;
+                    up.fpRemote = curRemote;
+                    up.origin = " (copia)";
+                    plan.push_back(up);
                 }
+                DebugLog::line("remote sync: bulk, %s invio il contenuto piu' avanti (%s)", tag, winName);
+            } else if (winner >= 0) {
+                DebugLog::line("remote sync: bulk, %s contenuto uguale al remoto: niente invio", tag);
+            }
+            // 2) Ogni altra copia locale rimasta indietro riceve il contenuto
+            //    vincente: dal remoto gia' scaricato o da una copia locale,
+            //    quindi zero download in piu'.
+            for (size_t k = 0; k < copies.size(); k++) {
+                if ((int)k == winner) continue;
+                GroupCopy& g = copies[k];
+                if (!g.fp.valid) continue; // altro giocatore / illeggibile
+                FpVerdict v = syncCompareFp(g.fp, winFp);
+                if (v != FpVerdict::RemoteNewer) continue; // gia' allineata o non ordinabile
+                if (g.nativeWrite)
+                    addAlign(winFile, c.localPath, g.type, true, false, "contenuto piu' avanti");
+                else
+                    addAlign(winFile, g.path, g.type, false, g.isPrimary,
+                             "contenuto piu' avanti");
             }
         }
     }
@@ -1390,6 +1633,8 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
     // Pulizia tmp: remote condivisi + qualsiasi risolto sotto tmpDir
     // (marker primario e ombre). I file veri non stanno mai li' sotto.
     auto cleanTmps = [&]() {
+        for (const auto& p : bulkTmps)
+            if (!p.empty()) std::remove(p.c_str());
         for (auto& it : plan) {
             if (!it.remoteTmp.empty()) std::remove(it.remoteTmp.c_str());
             if (!it.localResolved.empty() && it.localResolved.rfind(tmpDir, 0) == 0)
@@ -1434,7 +1679,7 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
     // Fase 3: esecuzione. Prima gli auto, poi i conflitti decisi
     // dall'utente: la scelta esplicita vince sempre (mai sovrascritta da
     // un auto di un'ombra valutata prima).
-    int sent = 0, received = 0, failed = 0;
+    int sent = 0, received = 0, failed = 0, aligned = 0;
     pLabels.clear();
     pStates.clear();
     for (int phase = 0; phase < 2; phase++)
@@ -1477,49 +1722,26 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
                 failed++;
                 DebugLog::line("remote sync: bulk, invio FALLITO %s: %s", tag, opErr.c_str());
             }
-        } else if (dir == 2) {
+        } else if (dir == 2 || dir == 3) {
+            // dir 2 = ricezione (anche conflitto deciso "ricevi"), dir 3 =
+            // allineamento fra copie locali (nessuna rete). Sorgente byte:
+            // la copia gia' disponibile (remoto scaricato per il controllo di
+            // contenuto, o la copia locale che ha i progressi piu' avanti);
+            // se manca, si scarica dal server.
             std::string dest = it.conflict ? it.localResolved : it.downDest;
-            // Mai scrivere su marker save:/ diretto (non montato qui).
-            if (it.c.localPath.rfind("save:/", 0) == 0 && it.localResolved == it.c.localPath) {
-                failed++;
-                DebugLog::line("remote sync: bulk, %s marker save:/ senza tmp, salto", tag);
-                continue;
-            }
-            std::string opErr;
-            if (it.c.localPath.rfind("save:/", 0) != 0) {
-                // Remoto gia' scaricato per il fingerprint (remoteTmp): copia
-                // locale invece di riscaricare. Solo se manca, riscarica.
-                bool ok = false;
-                if (!it.remoteTmp.empty()) {
-                    std::ifstream in(it.remoteTmp, std::ios::binary);
-                    if (in.is_open()) {
-                        std::ofstream out(dest, std::ios::binary | std::ios::trunc);
-                        if (out.is_open()) {
-                            out << in.rdbuf();
-                            ok = out.good();
-                        }
-                    }
-                    if (!ok) opErr = "copia da tmp fallita";
-                } else {
-                    ok = netCall([&]() { return remoteSyncDownload(host, token, it.c.remoteSavePath, dest, opErr); });
-                }
-                if (ok) {
-                    received++;
-                    // "Tutti i path abilitati": il file ricevuto primario
-                    // viene specchiato anche nelle altre destinazioni
-                    // (retroarchSaveDir/<sys> se e' la primaria e viceversa,
-                    // /roms/<sys> se abilitata), copia atomica, log per
-                    // ciascuna. Fallimenti mirror non invalidano la primaria.
-                    int mirrored = mirrorReceived(dest, it.c.type, importPaths_);
-                    if (mirrored > 0)
-                        DebugLog::line("remote sync: bulk, %s specchiato su %d destinazione(i)",
-                                       tag, mirrored);
-                } else {
+            std::string src = it.copyFrom.empty() ? it.remoteTmp : it.copyFrom;
+            // Nativo = scrittura nel mount save:/ del gioco. Mai un path
+            // "save:/..." diretto (qui non e' montato). Un'ombra che vive in
+            // una cartella normale resta un file, anche se la primaria e'
+            // nativa (prima veniva trattata come nativa per errore).
+            const bool nativeDst =
+                it.nativeWrite || (it.localResolved.rfind("save:/", 0) == 0);
+            if (nativeDst) {
+                if (src.empty()) {
                     failed++;
+                    DebugLog::line("remote sync: bulk, %s save nativo senza sorgente, salto", tag);
+                    continue;
                 }
-                DebugLog::line("remote sync: bulk, ricezione %s: %s", tag, ok ? "OK" : opErr.c_str());
-            } else {
-                // Download gia' fatto (remoteTmp) -> copia nel mount nativo.
                 std::string mnt;
                 int profileIdx = (selectedProfile_ >= 0 && account_.hasSaveData(selectedProfile_, it.c.type))
                                      ? selectedProfile_ : -1;
@@ -1538,7 +1760,7 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
                         DebugLog::line("remote sync: bulk, mount nativo %s ok al retry", tag);
                 }
                 if (!mnt.empty()) {
-                    std::ifstream in(it.remoteTmp, std::ios::binary);
+                    std::ifstream in(src, std::ios::binary);
                     bool okCopy = false;
                     if (in.is_open()) {
                         std::ofstream out(mnt + saveFileNameOf(it.c.type),
@@ -1563,6 +1785,49 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
                     failed++;
                     DebugLog::line("remote sync: bulk, mount nativo fallito %s", tag);
                 }
+            } else if (dir == 3) {
+                // Allineamento locale: scrive la copia vincente sopra quella
+                // rimasta indietro (atomica). Nessuna rete, nessun rischio di
+                // sovrascrivere una partita altrui: il piano ha gia' escluso
+                // le copie di altri giocatori e quelle illeggibili.
+                bool ok = copyLocalFile(src, dest);
+                if (ok) {
+                    aligned++;
+                    if (it.mirror) {
+                        int mirrored = mirrorReceived(dest, it.c.type, importPaths_);
+                        if (mirrored > 0)
+                            DebugLog::line("remote sync: bulk, %s specchiato su %d destinazione(i)",
+                                           tag, mirrored);
+                    }
+                    DebugLog::line("remote sync: bulk, allineata %s: %s", tag, dest.c_str());
+                } else {
+                    failed++;
+                    DebugLog::line("remote sync: bulk, allineamento FALLITO %s: %s", tag, dest.c_str());
+                }
+            } else {
+                std::string opErr;
+                bool ok = false;
+                if (!src.empty()) {
+                    ok = copyLocalFile(src, dest);
+                    if (!ok) opErr = "copia da sorgente locale fallita";
+                } else {
+                    ok = netCall([&]() { return remoteSyncDownload(host, token, it.c.remoteSavePath, dest, opErr); });
+                }
+                if (ok) {
+                    received++;
+                    // "Tutti i path abilitati": il file ricevuto primario
+                    // viene specchiato anche nelle altre destinazioni
+                    // (retroarchSaveDir/<sys> se e' la primaria e viceversa,
+                    // /roms/<sys> se abilitata), copia atomica, log per
+                    // ciascuna. Fallimenti mirror non invalidano la primaria.
+                    int mirrored = mirrorReceived(dest, it.c.type, importPaths_);
+                    if (mirrored > 0)
+                        DebugLog::line("remote sync: bulk, %s specchiato su %d destinazione(i)",
+                                       tag, mirrored);
+                } else {
+                    failed++;
+                }
+                DebugLog::line("remote sync: bulk, ricezione %s: %s", tag, ok ? "OK" : opErr.c_str());
             }
         }
     }
@@ -1582,13 +1847,13 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
             SDL_Delay(16);
         }
     };
-    if (failed == 0 && (sent + received) > 0) {
+    if (failed == 0 && (sent + received + aligned) > 0) {
         // Fine lavoro visibile: striscia verde per un attimo.
         flashStrip(2, i18n::get(StrKey::SyncStateOk));
     } else if (failed > 0) {
         flashStrip(3, i18n::get(StrKey::SyncStatePartial));
     }
-    if (received > 0) { rescanImportedGames(); galInvalidateAll(); markDirty(); }
+    if (received + aligned > 0) { rescanImportedGames(); galInvalidateAll(); markDirty(); }
     syncProblem_ = (failed > 0); // latch icona warn (via solo su flusso pulito)
     if (failed > 0) DebugLog::line("remote sync: warn icon ON (bulk falliti=%d)", failed);
     if (failed > 0) {
@@ -1596,9 +1861,9 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
                                            std::to_string(received), std::to_string(skipped),
                                            std::to_string(failed)));
     }
-    DebugLog::line("remote sync: bulk completato (inviati=%d ricevuti=%d saltati=%d falliti=%d)",
-                   sent, received, skipped, failed);
-    return (sent + received) > 0;
+    DebugLog::line("remote sync: bulk completato (inviati=%d ricevuti=%d allineati=%d saltati=%d falliti=%d)",
+                   sent, received, aligned, skipped, failed);
+    return (sent + received + aligned) > 0;
 }
 
 void UI::appendNativeSwitchSaveCandidates(std::vector<ImportedGame>& localGames) {

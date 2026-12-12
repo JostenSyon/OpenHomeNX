@@ -11,7 +11,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 
 #---------------------------------------------------------------------------------
 APP_TITLE	:=	OpenHomeNX
-APP_VERSION :=	0.3.8
+APP_VERSION :=	0.3.9.1
 APP_AUTHOR	:=	JostenSyon
 
 TARGET		:=	OpenHomeNX

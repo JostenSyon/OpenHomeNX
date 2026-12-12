@@ -838,8 +838,17 @@ private:
         std::string localResolved; // path reale (tmp se marker save:/)
         std::string remoteTmp;     // remoto scaricato (solo both-sides)
         std::string upDest;        // destinazione upload (se autoDir == 1)
-        std::string downDest;      // destinazione download (se autoDir == 2)
-        int autoDir = 0;           // 1 invia, 2 ricevi, 0 niente
+        std::string downDest;      // destinazione download/copia (autoDir 2/3)
+        // Sorgente byte gia' disponibile in locale per ricevere/copiare:
+        // remoto gia' scaricato per il controllo, o la copia locale che ha
+        // i progressi piu' avanti. Vuota = si scarica dal server.
+        std::string copyFrom;
+        // Destinazione = save nativo Switch (mount save:/, mai path diretto).
+        bool nativeWrite = false;
+        // Dopo la ricezione della primaria, specchia nelle altre
+        // destinazioni abilitate (mirrorReceived).
+        bool mirror = false;
+        int autoDir = 0;           // 1 invia, 2 ricevi, 3 copia locale, 0 niente
         bool conflict = false;
         int conflictDir = 0;       // 1 invia, 2 ricevi (scelta utente)
         FpVerdict verdict = FpVerdict::Unknown;
