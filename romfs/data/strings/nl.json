@@ -316,5 +316,6 @@
     "extract_wp_title": "Achtergronden uit ROMs halen",
     "extract_wp_done": "{0} achtergronden uit {1} ROM(s) geïnstalleerd.",
     "extract_wp_none": "Geen achtergronden in ROMs.",
-    "wp_picker_title": "Box-achtergronden"
+    "wp_picker_title": "Box-achtergronden",
+    "devsync_other_player": "Deze save hoort bij een andere speler ({0}). Wordt nooit automatisch overschreven."
 }

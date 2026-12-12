@@ -316,5 +316,6 @@
     "extract_wp_title": "ROM에서 배경 추출",
     "extract_wp_done": "{1}개 ROM에서 {0}개 설치됨.",
     "extract_wp_none": "ROM에 배경이 없습니다.",
-    "wp_picker_title": "박스 배경"
+    "wp_picker_title": "박스 배경",
+    "devsync_other_player": "이 저장 데이터는 다른 플레이어({0})의 것입니다. 자동으로 덮어쓰지 않습니다."
 }

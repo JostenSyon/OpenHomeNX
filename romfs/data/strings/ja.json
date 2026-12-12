@@ -316,5 +316,6 @@
     "extract_wp_title": "ROMから壁紙を抽出",
     "extract_wp_done": "{1}個のROMから{0}枚インストール。",
     "extract_wp_none": "ROMに壁紙がありません。",
-    "wp_picker_title": "ボックス壁紙"
+    "wp_picker_title": "ボックス壁紙",
+    "devsync_other_player": "このセーブデータは別のプレイヤー（{0}）のものです。自動で上書きされることはありません。"
 }

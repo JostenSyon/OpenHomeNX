@@ -1,6 +1,7 @@
 #include "remote_sync.h"
 #include "mdns.h"
 #include "path_utils.h"
+#include "player_identity.h"
 #include "retroarch_cfg.h"
 #include "sync_fingerprint.h"
 #include "debug_log.h"
@@ -23,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <set>
 #include <unordered_map>
 
 namespace {
@@ -763,9 +765,41 @@ std::string sysFolderForUpload(GameType g) {
     return "";
 }
 
+namespace {
+// Identita' dei save remoti LEGACY (creati prima dello schema @chiave): una
+// volta scaricati e letti, la chiave resta in cache per sha (o path+mtime se
+// l'hub non fornisce lo sha), cosi' il prossimo scan non riscarica nulla.
+std::unordered_map<std::string, std::string> g_legacyPlayerKey;
+unsigned g_legacyTmpSeq = 0;
+} // namespace
+
+static std::string resolveLegacyPlayerKey(const std::string& host, const std::string& token,
+                                          GameType type, const std::string& remotePath,
+                                          const std::string& sha, long long modified,
+                                          const std::string& tmpDir) {
+    std::string cacheKey = !sha.empty() ? sha : remotePath + "@" + std::to_string(modified);
+    auto it = g_legacyPlayerKey.find(cacheKey);
+    if (it != g_legacyPlayerKey.end()) return it->second;
+
+    std::string dir = tmpDir;
+    if (!dir.empty() && dir.back() != '/') dir += '/';
+    std::string dst = dir + "ohnx_ident_" + std::to_string(++g_legacyTmpSeq) + ".tmp";
+    std::string err;
+    if (!remoteSyncDownload(host, token, remotePath, dst, err)) {
+        DebugLog::line("remote sync: identita' legacy non leggibile %s: %s",
+                       remotePath.c_str(), err.c_str());
+        return std::string();
+    }
+    PlayerIdentity id = playerIdentityFromSave(type, dst);
+    std::remove(dst.c_str());
+    g_legacyPlayerKey[cacheKey] = id.key;
+    return id.key;
+}
+
 std::vector<SyncCandidate> remoteSyncBuildCandidates(
     const std::string& host, const std::string& token,
-    const std::vector<ImportedGame>& localGames, std::string& err) {
+    const std::vector<ImportedGame>& localGames, std::string& err,
+    const std::string& tmpDir) {
     std::vector<SyncCandidate> out;
     err.clear();
 
@@ -864,22 +898,38 @@ std::vector<SyncCandidate> remoteSyncBuildCandidates(
         }
 
         // Prima passata sui file della cartella: per ogni GameType
-        // riconosciuto dal nome, tiene il primo save e la prima ROM trovati.
+        // riconosciuto dal nome, raccoglie TUTTI i save trovati (uno per
+        // giocatore, vedi player_identity.h) e la prima ROM. Prima qui
+        // c'era UN solo save per gioco: due profili/device sullo stesso
+        // gioco si sovrascrivevano a vicenda sull'hub.
         struct Found {
             bool hasSave = false;
             std::string savePath;
             long long saveModified = 0;
             std::string saveSha;
-            bool hasRom = false;
-            std::string romBaseName;
+            std::string playerKey;  // "" = legacy (nome senza @chiave)
         };
-        std::unordered_map<int, Found> byType;
+        struct RomFound {
+            bool hasRom = false;
+            std::string base;
+        };
+        std::unordered_map<int, std::vector<Found>> savesByType;
+        std::unordered_map<int, RomFound> romsByType;
 
         for (const auto& e : entries) {
             if (e.isDir)
                 continue;
             GameType g;
-            if (!remoteSyncGuessGameFromName(e.name, g)) {
+            // Il riconoscimento del gioco guarda il nome SENZA la coda
+            // "@OT-TID": un OT che contiene per caso la parola di un altro
+            // gioco ("Ruby-1234") classificherebbe il file come quel gioco.
+            std::string guessName = e.name;
+            if (!playerKeyFromName(e.name).empty()) {
+                size_t dot = e.name.find_last_of('.');
+                guessName = playerSaveBaseName(e.name) +
+                            (dot == std::string::npos ? std::string() : e.name.substr(dot));
+            }
+            if (!remoteSyncGuessGameFromName(guessName, g)) {
                 // File visto ma scartato: nessuna parola chiave nota nel nome
                 // (vedi remoteSyncGuessGameFromName) -- se e' proprio il save
                 // che l'utente si aspetta di trovare, il problema e' qui, non
@@ -888,35 +938,70 @@ std::vector<SyncCandidate> remoteSyncBuildCandidates(
                                dirUsed.c_str(), e.name.c_str());
                 continue;
             }
-            Found& f = byType[static_cast<int>(g)];
+            int gt = static_cast<int>(g);
             if (remoteSyncIsSaveFileName(e.name)) {
-                if (!f.hasSave) {
-                    f.hasSave = true;
-                    f.savePath = dirUsed + e.name;
-                    f.saveModified = e.modifiedUnix;
-                    f.saveSha = e.sha;
-                }
-            } else if (!f.hasRom && remoteSyncIsRomFileName(e.name)) {
-                f.hasRom = true;
+                Found f;
+                f.hasSave = true;
+                f.savePath = dirUsed + e.name;
+                f.saveModified = e.modifiedUnix;
+                f.saveSha = e.sha;
+                f.playerKey = playerKeyFromName(e.name);
+                savesByType[gt].push_back(f);
+            } else if (remoteSyncIsRomFileName(e.name) && !romsByType[gt].hasRom) {
                 std::string base = e.name;
                 size_t dot = base.find_last_of('.');
                 if (dot != std::string::npos)
                     base = base.substr(0, dot);
-                f.romBaseName = base;
+                romsByType[gt].hasRom = true;
+                romsByType[gt].base = base;
             }
         }
 
-        for (const auto& kv : byType) {
-            const Found& f = kv.second;
-            SyncCandidate c;
-            c.type = static_cast<GameType>(kv.first);
-            c.remoteDir = dirUsed;
-            c.hasRemoteSave = f.hasSave;
-            c.remoteSavePath = f.savePath;
-            c.remoteSaveModifiedUnix = f.saveModified;
-            c.remoteSaveSha = f.saveSha;
-            c.hasRemoteRom = f.hasRom;
-            c.remoteRomBaseName = f.romBaseName;
+        // Unione dei tipi visti (save e/o ROM): lo stesso gioco puo' avere
+        // piu' varianti giocatore.
+        std::set<int> typesSeen;
+        for (const auto& kv : savesByType) typesSeen.insert(kv.first);
+        for (const auto& kv : romsByType) typesSeen.insert(kv.first);
+
+        // Identita' locale per tipo, calcolata una volta sola (il load del
+        // save e' la parte costosa, quindi va cachato per questa costruzione).
+        std::unordered_map<int, PlayerIdentity> localIds;
+        auto localIdFor = [&](GameType t) -> PlayerIdentity {
+            auto it = localIds.find(static_cast<int>(t));
+            if (it != localIds.end()) return it->second;
+            PlayerIdentity id;
+            for (const auto& lg : localGames) {
+                if (!sameSaveGroup(lg.type, t)) continue;
+                if (lg.filePath.rfind("save:/", 0) == 0 || lg.sourceTag == "Switch") {
+                    // Save nativo Switch: identita' precalcolata sul main
+                    // thread da appendNativeSwitchSaveCandidates (qui il
+                    // mount save:/ non e' sicuro da un worker).
+                    if (!lg.playerKey.empty()) {
+                        id.known = true;
+                        id.key = lg.playerKey;
+                        id.label = lg.playerLabel.empty() ? playerLabelFromKey(lg.playerKey)
+                                                          : lg.playerLabel;
+                        id.ot = id.label;
+                        break;
+                    }
+                    continue;
+                }
+                id = playerIdentityFromSave(lg.type, lg.filePath);
+                if (id.known) break;
+            }
+            localIds[static_cast<int>(t)] = id;
+            return id;
+        };
+
+        for (int gt : typesSeen) {
+            GameType gtype = static_cast<GameType>(gt);
+            RomFound rom;
+            auto romIt = romsByType.find(gt);
+            if (romIt != romsByType.end()) rom = romIt->second;
+            std::vector<Found> variants;
+            auto saveIt = savesByType.find(gt);
+            if (saveIt != savesByType.end()) variants = saveIt->second;
+
             // Nativi (marker save:/, o gia' risolti in tmp dall'autoboot che
             // consuma il marker sul main thread prima di arrivare qui - vedi
             // ui.cpp) prima dei file: su Switch il giocato e' il nativo, lo
@@ -930,23 +1015,112 @@ std::vector<SyncCandidate> remoteSyncBuildCandidates(
             // a riconoscere il nativo una volta risolto (bug reale,
             // 2026-09-28: l'autoboot vedeva il nativo ma lo trattava come un
             // file qualunque, vinceva sempre il primo della lista = la ROM).
-            for (int pass = 0; pass < 2 && !c.hasLocal; pass++) {
+            const ImportedGame* local = nullptr;
+            bool localIsMarker = false;
+            for (int pass = 0; pass < 2 && !local; pass++) {
                 for (const auto& lg : localGames) {
                     bool isMarker = lg.filePath.rfind("save:/", 0) == 0 || lg.sourceTag == "Switch";
                     if ((pass == 0) != isMarker) continue;
-                    if (sameSaveGroup(lg.type, c.type)) {
-                        c.hasLocal = true;
-                        c.localPath = lg.filePath;
-                        c.localIsNativeSwitch = isMarker;
-                        // Salva anche il tipo effettivo locale per distinzione SW/ROM nel picker
-                        c.type = lg.type; // usa il tipo locale per coerenza (es. FR_IT invece di FR generico)
+                    if (sameSaveGroup(lg.type, gtype)) {
+                        local = &lg;
+                        localIsMarker = isMarker;
                         break;
                     }
                 }
             }
-            if (!c.hasLocal && !c.hasRemoteSave)
-                continue; // solo la ROM, nessun save da nessuna parte: niente da proporre
-            out.push_back(c);
+
+            PlayerIdentity lid;
+            if (local) lid = localIdFor(local->type);
+
+            // Legacy (nome senza @chiave): identita' risolta una volta sola
+            // scaricando il file. Senza tmpDir restano legacy (comportamento
+            // storico: un solo save per gioco fino alla migrazione).
+            for (auto& f : variants) {
+                if (!f.playerKey.empty() || tmpDir.empty()) continue;
+                f.playerKey = resolveLegacyPlayerKey(host, token, gtype, f.savePath,
+                                                     f.saveSha, f.saveModified, tmpDir);
+                if (!f.playerKey.empty())
+                    DebugLog::line("remote sync: %s -> identita' %s", f.savePath.c_str(),
+                                   f.playerKey.c_str());
+            }
+
+            // Quale variante e' di QUESTO giocatore?
+            int mineIdx = -1;
+            if (lid.known) {
+                for (size_t i = 0; i < variants.size(); i++)
+                    if (variants[i].playerKey == lid.key) {
+                        mineIdx = static_cast<int>(i);
+                        break;
+                    }
+                // Identita' locale nota ma l'unica variante ha la chiave
+                // irrisolvibile (download fallito): e' il file storico di
+                // questo giocatore, non "un altro". Trattarlo come altrui
+                // duplicherebbe il save sull'hub ad ogni giro.
+                if (mineIdx < 0 && variants.size() == 1 && variants[0].playerKey.empty())
+                    mineIdx = 0;
+            } else if (variants.size() == 1) {
+                // Identita' locale ignota + una sola variante sull'hub: e' il
+                // caso storico (0.3.8), nessun rischio di sovrascrivere un
+                // altro giocatore perche' non ce n'e' un altro.
+                mineIdx = 0;
+            }
+            const bool ambiguous = local && mineIdx < 0 && variants.size() > 1;
+
+            for (size_t i = 0; i < variants.size(); i++) {
+                const Found& f = variants[i];
+                SyncCandidate c;
+                c.type = gtype;
+                c.remoteDir = dirUsed;
+                c.hasRemoteSave = true;
+                c.remoteSavePath = f.savePath;
+                c.remoteSaveModifiedUnix = f.saveModified;
+                c.remoteSaveSha = f.saveSha;
+                c.hasRemoteRom = rom.hasRom;
+                c.remoteRomBaseName = rom.base;
+                c.playerKey = f.playerKey;
+                c.playerLabel = f.playerKey.empty() ? std::string()
+                                                    : playerLabelFromKey(f.playerKey);
+                c.playerIsLocal = (static_cast<int>(i) == mineIdx);
+                c.playerAmbiguous = ambiguous;
+                // Ricevere questa variante scriverebbe nel path del save
+                // locale (stesso nome): se il locale e' di un'altra persona,
+                // sarebbe una sovrascrittura della sua partita.
+                c.playerCollidesWithLocal = local && !c.playerIsLocal;
+                if (c.playerIsLocal && local) {
+                    c.hasLocal = true;
+                    c.localPath = local->filePath;
+                    c.localIsNativeSwitch = localIsMarker;
+                    // Tipo locale per coerenza (es. FR_IT invece di FR generico).
+                    c.type = local->type;
+                }
+                out.push_back(c);
+                DebugLog::line("remote sync: %s %s (giocatore '%s')",
+                               c.remoteSavePath.c_str(),
+                               c.playerIsLocal ? "e' di questo giocatore"
+                                               : "resta di un altro giocatore",
+                               c.playerLabel.c_str());
+            }
+
+            if (local && mineIdx < 0) {
+                // Variante di questo giocatore non ancora sull'hub: candidato
+                // per l'upload (con chiave nel nome). Con identita' ambigua
+                // nessun upload automatico: lo decide la UI.
+                SyncCandidate c;
+                c.type = local->type;
+                c.remoteDir = dirUsed;
+                c.hasLocal = true;
+                c.localPath = local->filePath;
+                c.localIsNativeSwitch = localIsMarker;
+                c.hasRemoteRom = rom.hasRom;
+                c.remoteRomBaseName = rom.base;
+                c.playerKey = lid.key;
+                c.playerLabel = lid.label;
+                c.playerAmbiguous = ambiguous;
+                out.push_back(c);
+                DebugLog::line("remote sync: tipo %d da caricare come '%s' (ambiguo=%d)",
+                               static_cast<int>(c.type), c.playerKey.c_str(),
+                               int(c.playerAmbiguous));
+            }
         }
     }
 
@@ -967,8 +1141,23 @@ std::vector<SyncCandidate> remoteSyncBuildCandidates(
         c.hasLocal = true;
         c.localPath = lg.filePath;
         c.remoteDir = romsPrefix + sys + "/";
-        DebugLog::line("remote sync: candidato solo-locale %d -> %s",
-                       static_cast<int>(lg.type), c.remoteDir.c_str());
+        // Identita' anche qui: il nome del primo upload deve gia' portare la
+        // chiave, altrimenti il secondo giocatore che arriva sovrascrive.
+        bool marker = lg.filePath.rfind("save:/", 0) == 0 || lg.sourceTag == "Switch";
+        if (marker) {
+            c.localIsNativeSwitch = true;
+            if (!lg.playerKey.empty()) {
+                c.playerKey = lg.playerKey;
+                c.playerLabel = lg.playerLabel.empty() ? playerLabelFromKey(lg.playerKey)
+                                                       : lg.playerLabel;
+            }
+        } else {
+            PlayerIdentity id = playerIdentityFromSave(lg.type, lg.filePath);
+            c.playerKey = id.key;
+            c.playerLabel = id.label;
+        }
+        DebugLog::line("remote sync: candidato solo-locale %d -> %s (giocatore '%s')",
+                       static_cast<int>(lg.type), c.remoteDir.c_str(), c.playerLabel.c_str());
         out.push_back(c);
     }
     DebugLog::line("remote sync: %zu candidati costruiti su %s", out.size(), host.c_str());
@@ -1402,19 +1591,14 @@ void remoteSyncAutoBootMain(void*) {
     // il locale e' avanti o manca, download dove e' avanti o manca il
     // remoto, skip se uguali. Giocatori diversi / illeggibili / transfer
     // falliti -> problem (warn in barra, mai decisioni cieche).
-    auto baseOf = [](const std::string& p) -> std::string {
-        size_t slash = p.find_last_of('/');
-        std::string f = (slash == std::string::npos) ? p : p.substr(slash + 1);
-        size_t dot = f.find_last_of('.');
-        return (dot == std::string::npos) ? f : f.substr(0, dot);
-    };
     auto remoteExt = [&](GameType t) -> std::string {
         if (role != "device") return ""; // hub: tiene l'estensione locale
         if (isGen4File(t) || isGen5File(t)) return ".dsv";
         return ".srm";
     };
     std::string cerr;
-    std::vector<SyncCandidate> cands = remoteSyncBuildCandidates(host, token, s_autoLocal, cerr);
+    std::vector<SyncCandidate> cands =
+        remoteSyncBuildCandidates(host, token, s_autoLocal, cerr, s_autoTmpDir);
     int up = 0, down = 0;
     bool problem = false;
     std::string problemMsg;
@@ -1422,6 +1606,15 @@ void remoteSyncAutoBootMain(void*) {
     for (const auto& c : cands) {
         const char* tag = gameInfo(c.type).gameTag;
         if (!c.hasLocal && !c.hasRemoteSave) continue;
+        // Variante di un ALTRO giocatore: l'autoboot non la tocca in nessuna
+        // direzione (prima l'hub aveva un solo save per gioco, quindi questo
+        // caso non esisteva; ora esiste ed e' esattamente quello che
+        // cancellava le partite della seconda persona in casa).
+        if (!c.playerIsLocal) {
+            DebugLog::line("remote sync: autoboot, %s di '%s' non e' di questo giocatore, salto",
+                           tag, c.playerLabel.c_str());
+            continue;
+        }
         std::string localPath = c.localPath;
         if (c.hasLocal && !autoFileReadable(localPath)) {
             DebugLog::line("remote sync: autoboot, %s locale non leggibile, salto", tag);
@@ -1429,14 +1622,11 @@ void remoteSyncAutoBootMain(void*) {
         }
         if (c.hasLocal && !c.hasRemoteSave) {
             std::string ext = remoteExt(c.type);
-            std::string remotePath = c.remoteDir + baseOf(localPath) +
-                                     (ext.empty() ? std::string("") : ext);
-            // ext vuota = tiene la sua: riusa il nome file completo.
-            if (ext.empty()) {
-                size_t sl = localPath.find_last_of('/');
-                remotePath = c.remoteDir + (sl == std::string::npos ? localPath
-                                                                    : localPath.substr(sl + 1));
-            }
+            size_t sl = localPath.find_last_of('/');
+            std::string fname = (sl == std::string::npos) ? localPath : localPath.substr(sl + 1);
+            // La chiave giocatore va nel nome: senza, il secondo giocatore che
+            // arriva scrive sullo stesso file dell'hub (bug 0.3.8).
+            std::string remotePath = c.remoteDir + playerKeyedSaveName(fname, ext, c.playerKey);
             std::string uerr;
             if (remoteSyncUpload(host, token, localPath, remotePath, uerr)) {
                 up++;
@@ -1455,8 +1645,10 @@ void remoteSyncAutoBootMain(void*) {
                 size_t slash = c.remoteSavePath.find_last_of('/');
                 std::string f = (slash == std::string::npos) ? c.remoteSavePath
                                                              : c.remoteSavePath.substr(slash + 1);
-                size_t dot = f.find_last_of('.');
-                rbase = (dot == std::string::npos) ? f : f.substr(0, dot);
+                // Nome locale SENZA "@chiave": la chiave distingue i file
+                // sull'hub, non quelli del device (che devono continuare a
+                // chiamarsi come la ROM/save nativo).
+                rbase = playerSaveBaseName(f);
             }
             if (rbase.empty())
                 rbase = c.remoteRomBaseName.empty() ? std::string(tag) : c.remoteRomBaseName;
@@ -1495,7 +1687,9 @@ void remoteSyncAutoBootMain(void*) {
                 DebugLog::line("remote sync: autoboot, %s sha identico, skip", tag);
                 continue;
             }
-            std::string rtmp = tmpBase + tag + ".tmp";
+            std::string rtmp = tmpBase + tag + "_" +
+                               (c.playerKey.empty() ? std::string("legacy") : c.playerKey) +
+                               ".tmp";
             std::string derr;
             if (!remoteSyncDownload(host, token, c.remoteSavePath, rtmp, derr)) {
                 problem = true;

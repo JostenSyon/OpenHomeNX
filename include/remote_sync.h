@@ -272,6 +272,25 @@ struct SyncCandidate {
     // scrittura verso questo candidato NON puo' andare su localPath diretto,
     // serve mountSave+commitSave sul main (vedi NativeSyncWrite sopra).
     bool localIsNativeSwitch = false;
+    // --- Identita' giocatore (vedi player_identity.h) ---
+    // Chiave dal nome del save remoto (<stem>@<OT>-<TID>.sav) o dal save
+    // locale. "" = legacy/sconosciuta (file creato prima di questo schema).
+    // Ogni candidato e' UNA variante: lo stesso GameType puo' produrne piu'
+    // d'una, una per giocatore.
+    std::string playerKey;
+    std::string playerLabel;     // per la UI, es. "MARIO (ID 10133)"
+    // false = variante di UN ALTRO giocatore: mai destinazione automatica di
+    // upload/download (prima due profili sullo stesso gioco si
+    // sovrascrivevano a vicenda, senza conflitto e senza backup).
+    bool playerIsLocal = true;
+    // true = piu' varianti sull'hub e identita' locale leggibile: niente
+    // auto-sync, serve una scelta esplicita dell'utente.
+    bool playerAmbiguous = false;
+    // true = questa variante, se ricevuta, finirebbe sopra il save LOCALE
+    // (stesso gioco, stesso nome file): succede quando il locale appartiene a
+    // un altro giocatore. Anche "Ricevi" va negato, altrimenti l'utente
+    // adotta la partita di un altro cancellando la propria.
+    bool playerCollidesWithLocal = false;
 };
 
 // true se il nome ha un'estensione da salvataggio nota (.sav/.srm/.dsv), per
@@ -292,7 +311,11 @@ bool remoteSyncIsRomFileName(const std::string& fileName);
 // altre helper "build" di questo file.
 std::vector<SyncCandidate> remoteSyncBuildCandidates(
     const std::string& host, const std::string& token,
-    const std::vector<ImportedGame>& localGames, std::string& err);
+    const std::vector<ImportedGame>& localGames, std::string& err,
+    // Cartella temporanea scrivibile: serve SOLO a scaricare una volta i save
+    // remoti legacy (nome senza @chiave) per leggerne l'identita'. Vuota =
+    // nessuna risoluzione (i legacy restano tali).
+    const std::string& tmpDir = std::string());
 
 // Scarica un file remoto (GET /api/raw/<path>) su un percorso locale,
 // sovrascrivendolo per intero (nessun resume/parziale). true + file scritto

@@ -316,5 +316,6 @@
     "extract_wp_title": "Wallpapers aus ROMs extrahieren",
     "extract_wp_done": "Installiert {0} Wallpapers aus {1} ROM(s).",
     "extract_wp_none": "Keine Wallpapers in ROMs gefunden.",
-    "wp_picker_title": "Box-Hintergründe"
+    "wp_picker_title": "Box-Hintergründe",
+    "devsync_other_player": "Dieser Spielstand gehört zu einem anderen Spieler ({0}). Er wird nie automatisch überschrieben."
 }

@@ -316,5 +316,6 @@
     "extract_wp_title": "从ROM提取壁纸",
     "extract_wp_done": "已从{1}个ROM安装{0}张壁纸。",
     "extract_wp_none": "ROM中没有壁纸。",
-    "wp_picker_title": "箱子壁纸"
+    "wp_picker_title": "箱子壁纸",
+    "devsync_other_player": "此存档属于另一位玩家（{0}），不会被自动覆盖。"
 }

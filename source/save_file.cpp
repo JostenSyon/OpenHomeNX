@@ -2628,9 +2628,14 @@ bool SaveFile::loadGBA(const std::string& path) {
     dsTid_ = 0;
     if (uint8_t* sec0 = findGbaSectorData(0)) {
         dsOtName_ = decodeGen3String(sec0, 0, 8, false);
-        // TID for GBA: first 4 bytes after OT? Use Small's TID at offset 0x0A within sector 0? Fallback 0.
-        // Keep dsTid 0 for GBA (not used in header beyond OT), but log.
-        DebugLog::line("loadGBA: %s -> OT '%s'", path.c_str(), dsOtName_.c_str());
+        // TID: PKHeX SAV3 Small, u16 LE a 0x0A (SID a 0x0C). Prima restava 0
+        // "perche' non usato dalla strip": cosi' pero' due giocatori con lo
+        // stesso OT risultavano la stessa persona nel sync (identita'
+        // fingerprint e chiave giocatore leggono dsTid_), e i loro save si
+        // sovrascrivevano sull'hub.
+        dsTid_ = readU16LE(sec0 + 0x0A);
+        DebugLog::line("loadGBA: %s -> OT '%s' TID %u", path.c_str(), dsOtName_.c_str(),
+                       unsigned(dsTid_));
     }
     // GBA party brute scan on Large (sectors 1-3)
     {

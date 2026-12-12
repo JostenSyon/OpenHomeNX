@@ -316,5 +316,6 @@
     "extract_wp_title": "從ROM提取桌布",
     "extract_wp_done": "已從{1}個ROM安裝{0}張桌布。",
     "extract_wp_none": "ROM中沒有桌布。",
-    "wp_picker_title": "箱子桌布"
+    "wp_picker_title": "箱子桌布",
+    "devsync_other_player": "此存檔屬於另一位玩家（{0}），不會被自動覆蓋。"
 }

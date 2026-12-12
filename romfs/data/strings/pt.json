@@ -316,5 +316,6 @@
     "extract_wp_title": "Extrair fundos das ROMs",
     "extract_wp_done": "Instalados {0} fundos de {1} ROM(s).",
     "extract_wp_none": "Sem fundos nas ROMs.",
-    "wp_picker_title": "Fundos das caixas"
+    "wp_picker_title": "Fundos das caixas",
+    "devsync_other_player": "Este save pertence a outro jogador ({0}). Nunca é sobrescrito automaticamente."
 }

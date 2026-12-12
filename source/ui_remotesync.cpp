@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "path_utils.h"
+#include "player_identity.h"
 #include "retroarch_cfg.h"
 #include "ui_util.h"
 #include "i18n.h"
@@ -552,6 +553,10 @@ int UI::pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates,
             };
             if (!c.hasLocal && !c.hasRemoteSave) {
                 setRow(0, RS_SKIP);
+            } else if (!c.playerIsLocal) {
+                // Variante di un altro giocatore: nessun download di controllo
+                // (non e' una copia con cui sincronizzarsi), riga con lucchetto.
+                setRow(0, RS_SKIP);
             } else if (c.hasLocal && !c.hasRemoteSave) {
                 setRow(0, (lc.empty() || lc[0].path.empty()) ? RS_ERROR : RS_ONLY_LOCAL);
             } else if (!c.hasLocal && c.hasRemoteSave) {
@@ -725,6 +730,12 @@ int UI::pickRemoteSyncGame(const std::vector<SyncCandidate>& candidates,
                 const GameInfo& prim = gameInfo(candidates[(size_t)pr.candIdx].type);
                 if (gi.displayName == prim.displayName) label += " (copia)";
             }
+            // Con piu' giocatori sullo stesso gioco le righe sarebbero
+            // identiche: l'OT/TID sul nome e' l'unico modo per scegliere.
+            if (!c.playerLabel.empty()) label += " · " + c.playerLabel;
+            // Molte varianti e identita' non leggibile: la riga si distingue
+            // almeno come "non e' la tua" senza aggiungere chiavi i18n.
+            else if (!c.playerIsLocal) label += " · ?";
             drawText(label, popX + 28, rowY + 10, rs == RS_EQUAL ? T().textDim : T().text, font_);
 
             drawSyncRowGlyph(rs, popX + POP_W - 44, rowY + (ROW_H - 6) / 2, spin);
@@ -823,6 +834,21 @@ int UI::pickRemoteSyncAction(const SyncCandidate& c) {
     bool canReceive = c.hasRemoteSave;
     // Sincronizza ha senso solo se entrambi presenti (check identità fatto dopo)
     bool canSync = c.hasLocal && c.hasRemoteSave;
+    if (!c.playerIsLocal) {
+        // Variante di UN ALTRO giocatore (stesso gioco, OT/TID diverso).
+        // Mai inviare/sincronizzare sopra la sua partita: resta possibile
+        // solo riceverla (adozione esplicita, con conferma).
+        canSend = false;
+        canSync = false;
+        canReceive = c.hasRemoteSave;
+        if (c.playerCollidesWithLocal) {
+            // Il save locale di questo gioco esiste ed e' del giocatore
+            // attuale: ricevere qui significherebbe sovrascriverlo.
+            canReceive = false;
+        }
+        DebugLog::line("remote sync: variante di '%s', invio/sync negati (ricevi=%d)",
+                       c.playerLabel.c_str(), int(canReceive));
+    }
     int result = -2;
     const int POP_W = 520, POP_H = 360;
     int popX = (SCREEN_W - POP_W) / 2;
@@ -867,7 +893,10 @@ int UI::pickRemoteSyncAction(const SyncCandidate& c) {
         dimScreen();
         drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
         drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
-        drawTextCentered(i18n::fmt(StrKey::DevSyncActionTitle, gi.displayName), popX + POP_W / 2, popY + 18, T().text, font_);
+        drawTextCentered(i18n::fmt(StrKey::DevSyncActionTitle,
+                                   c.playerLabel.empty() ? gi.displayName
+                                                         : std::string(gi.displayName) + " · " + c.playerLabel),
+                         popX + POP_W / 2, popY + 18, T().text, font_);
         for (int i = 0; i < 3; i++) {
             int y = popY + 70 + i * (BTN_H + 18);
             bool focused = (i == sel);
@@ -881,6 +910,19 @@ int UI::pickRemoteSyncAction(const SyncCandidate& c) {
             // Centra testo nel bottone
             auto e = getTextEntry(txt, font_, fg);
             drawText(txt, BTN_X + (BTN_W - e.w) / 2, y + (BTN_H - e.h) / 2, fg, font_);
+        }
+        // Variante di un altro giocatore (o nome identico al save locale):
+        // spiega perche' i bottoni sono spenti, altrimenti il popup sembra
+        // rotto ("A non fa niente").
+        if (!c.playerIsLocal) {
+            std::string msg = i18n::fmt(StrKey::DevSyncOtherPlayer,
+                                        c.playerLabel.empty() ? std::string("?") : c.playerLabel);
+            int y = popY + 288;
+            for (auto& ln : wrapText(msg, fontSmall_, POP_W - 44)) {
+                drawTextCentered(ln, popX + POP_W / 2, y, T().textDim, fontSmall_);
+                y += 18;
+                if (y > popY + POP_H - 46) break;
+            }
         }
         drawHintLineCentered("A: scegli  B: annulla", popX + POP_W / 2, popY + POP_H - 22, T().textDim);
         SDL_RenderPresent(renderer_);
@@ -1181,6 +1223,13 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
         BulkItem it;
         it.c = c;
         const char* tag = gameInfo(c.type).gameTag;
+        if (!c.playerIsLocal) {
+            DebugLog::line("remote sync: bulk, %s di '%s' non e' di questo giocatore, salto",
+                           tag, c.playerLabel.c_str());
+            skipped++;
+            pStates[(size_t)ci] = RS_SKIP;
+            continue;
+        }
         if (!c.hasLocal && !c.hasRemoteSave) { skipped++; continue; }
         if (c.hasLocal) {
             if (c.localPath.rfind("save:/", 0) == 0) {
@@ -1196,7 +1245,9 @@ bool UI::remoteSyncBulk(const std::string& host, const std::string& token,
         }
         if (c.hasLocal && !c.hasRemoteSave) {
             it.autoDir = 1;
-            it.upDest = c.remoteDir + baseOf(it.localResolved) + remoteExtFor(c.type);
+            it.upDest = c.remoteDir +
+                        playerKeyedSaveName(baseOf(it.localResolved), remoteExtFor(c.type),
+                                            c.playerKey);
             DebugLog::line("remote sync: bulk, %s solo locale -> invio", tag);
             plan.push_back(it);
         } else if (!c.hasLocal && c.hasRemoteSave) {
@@ -1580,8 +1631,26 @@ void UI::appendNativeSwitchSaveCandidates(std::vector<ImportedGame>& localGames)
         ig.type = g;
         ig.filePath = std::string("save:/") + saveFileNameOf(g); // marker per Switch save
         ig.sourceTag = "Switch";
+        // Identita' del giocatore letta QUI, sul main thread: il worker di
+        // sync non puo' fare mount save:/ (vedi NativeSyncWrite in
+        // remote_sync.h). Senza chiave, due profili dello stesso gioco
+        // scriverebbero lo stesso file sull'hub (bug 0.3.8).
+        {
+            std::string tmpDir = basePath_ + "remote_sync_tmp/";
+            ensureDir(tmpDir.c_str());
+            std::string tmp = tmpDir + "native_ident_" + std::to_string((int)g) + ".tmp";
+            if (!resolveNativeSaveTmp(g, tmp).empty()) {
+                PlayerIdentity id = playerIdentityFromSave(g, tmp);
+                if (id.known) {
+                    ig.playerKey = id.key;
+                    ig.playerLabel = id.label;
+                }
+                std::remove(tmp.c_str());
+            }
+        }
         localGames.push_back(ig);
-        DebugLog::line("remote sync: Switch save aggiunto per %s (%s)", gameInfo(g).displayName, ig.filePath.c_str());
+        DebugLog::line("remote sync: Switch save aggiunto per %s (%s) giocatore '%s'",
+                       gameInfo(g).displayName, ig.filePath.c_str(), ig.playerLabel.c_str());
     }
 }
 
@@ -1663,21 +1732,23 @@ void UI::remoteSyncTestRow() {
     std::vector<ImportedGame> localGames = scanImportPaths(importPaths_, autoCheckUsb_);
     appendNativeSwitchSaveCandidates(localGames);
 
+    // Cartella per i download di controllo/ricezione E per leggere una volta
+    // l'identita' dei save remoti legacy (nome senza @chiave): va creata
+    // PRIMA di costruire i candidati, che la usano per la risoluzione.
+    std::string tmpDir = basePath_ + "remote_sync_tmp/";
+    ensureDir(tmpDir.c_str());
+
     std::string buildErr;
     std::vector<SyncCandidate> candidates;
-    if (!runWithConnecting([&]() { candidates = remoteSyncBuildCandidates(host, token, localGames, buildErr); }))
+    if (!runWithConnecting([&]() {
+            candidates = remoteSyncBuildCandidates(host, token, localGames, buildErr, tmpDir);
+        }))
         return;
     if (candidates.empty()) {
         showMessageAndWait(title, i18n::get(StrKey::DevSyncNoCandidates));
         DebugLog::line("remote sync: nessun candidato su %s", host.c_str());
         return;
     }
-
-    // Cartella per gli eventuali download di controllo/ricezione -- creata al
-    // volo, mai fatale se fallisce (i download successivi falliranno da soli
-    // e verranno segnalati normalmente).
-    std::string tmpDir = basePath_ + "remote_sync_tmp/";
-    ensureDir(tmpDir.c_str());
 
     // F2 fingerprint (solo debug): per ogni candidato con entrambi i lati,
     // scarica il remoto in tmp e logga OT/TID/playtime/dex + verdetto. Zero
@@ -1689,6 +1760,7 @@ void UI::remoteSyncTestRow() {
                 break;
             }
             if (!c.hasLocal || !c.hasRemoteSave) continue;
+            if (!c.playerIsLocal) continue; // mai confrontare/scaricare quella di un altro giocatore
             const char* tag = gameInfo(c.type).gameTag;
             if (c.localPath.rfind("save:/", 0) == 0) {
                 DebugLog::line("sync fp: %s skip (save Switch, mount solo nel flusso invio)", tag);
@@ -1798,7 +1870,7 @@ void UI::remoteSyncTestRow() {
             // Riga "Sincronizza tutto": bulk F3, poi torna alla lista.
             remoteSyncBulk(host, token, candidates, localGames, tmpDir, title);
             std::string refreshErr;
-            std::vector<SyncCandidate> refreshed = remoteSyncBuildCandidates(host, token, localGames, refreshErr);
+            std::vector<SyncCandidate> refreshed = remoteSyncBuildCandidates(host, token, localGames, refreshErr, tmpDir);
             if (!refreshed.empty()) candidates = refreshed;
             continue;
         }
@@ -1929,7 +2001,12 @@ void UI::remoteSyncTestRow() {
     std::string remoteExtWanted = getRemoteSaveExtFor(c.type);
     // Se il save remoto esistente ha base diversa dalla ROM, usa il base della ROM per far combaciare
     std::string remoteTargetPath;
-    if (c.hasRemoteSave) {
+    if (c.hasRemoteSave && !c.playerKey.empty()) {
+        // Il nome sull'hub porta la chiave del giocatore: va conservato. Il
+        // rename "sulla base della ROM" qui sotto stripperebbe la chiave e
+        // scriverebbe sopra la variante legacy o di un altro giocatore.
+        remoteTargetPath = c.remoteSavePath;
+    } else if (c.hasRemoteSave) {
         std::string curSaveBase = getBaseLocal(c.remoteSavePath);
         std::string curLower = curSaveBase, wantLower = wantRomBase;
         for (char& ch : curLower) ch = (char)std::tolower((unsigned char)ch);
@@ -1950,9 +2027,13 @@ void UI::remoteSyncTestRow() {
                 remoteTargetPath = c.remoteSavePath;
             }
         }
-        } else {
-            remoteTargetPath = c.remoteDir + wantRomBase + remoteExtWanted;
-        }
+    } else {
+        // Primo invio di questo giocatore: il nome DEVE portare la chiave,
+        // altrimenti il secondo giocatore che arriva scrive sullo stesso file
+        // (bug 0.3.8: partite che si sovrascrivevano a vicenda).
+        remoteTargetPath = c.remoteDir +
+                           playerKeyedSaveName(wantRomBase + remoteExtWanted, "", c.playerKey);
+    }
     bool didSomething = false;
     if (action == 0) { // Invia
         if (!c.hasLocal) {
@@ -1984,7 +2065,10 @@ void UI::remoteSyncTestRow() {
         if (!c.hasRemoteSave) {
             showMessageAndWait(title, i18n::get(StrKey::DevSyncSyncNoLocalOrRemote));
         } else {
-            std::string body = c.hasLocal ? i18n::get(StrKey::DevSyncChooseReceiveBody) : i18n::get(StrKey::DevSyncReceiveOnlyRemoteBody);
+            std::string body = !c.playerIsLocal
+                ? i18n::fmt(StrKey::DevSyncOtherPlayer, c.playerLabel)
+                : (c.hasLocal ? i18n::get(StrKey::DevSyncChooseReceiveBody)
+                              : i18n::get(StrKey::DevSyncReceiveOnlyRemoteBody));
             if (showConfirmDialog(i18n::fmt(StrKey::DevSyncReceiveTitle, gi.displayName), body)) {
                 bool ok = false;
                 // Helper per estrarre estensione da un path (include punto)
@@ -2307,7 +2391,7 @@ void UI::remoteSyncTestRow() {
         std::string refreshErr;
         std::vector<SyncCandidate> refreshed;
         if (!runWithConnecting([&]() {
-                refreshed = remoteSyncBuildCandidates(host, token, localGames, refreshErr);
+                refreshed = remoteSyncBuildCandidates(host, token, localGames, refreshErr, tmpDir);
             })) {
             DebugLog::line("remote sync: refresh candidati annullato (B), tengo la lista precedente");
         } else if (!refreshed.empty()) {
@@ -2353,10 +2437,14 @@ void UI::openRemoteBox() {
     updateRemoteRole(host);
 
     std::vector<ImportedGame> localGames = scanImportPaths(importPaths_, autoCheckUsb_);
+    // Tmp per la lettura una-tantum dell'identita' dei save remoti legacy
+    // (nome senza @chiave): il box vero usa la sua cartella, sotto.
+    std::string syncTmpDir = basePath_ + "remote_sync_tmp/";
+    ensureDir(syncTmpDir.c_str());
     std::string buildErr;
     std::vector<SyncCandidate> candidates;
     if (!runWithConnecting([&]() {
-            candidates = remoteSyncBuildCandidates(host, token, localGames, buildErr);
+            candidates = remoteSyncBuildCandidates(host, token, localGames, buildErr, syncTmpDir);
         }))
         return;
     if (candidates.empty()) {
@@ -2377,6 +2465,14 @@ void UI::openRemoteBox() {
         // partite esistenti, non ne crea di nuove da una sola ROM (per
         // quello c'e' "Invia" nel flusso Invia/Ricevi/Sincronizza).
         if (!c.hasRemoteSave) continue;
+        // Una sola entry per gioco (il box identifica il save attivo per
+        // tipo): le varianti di ALTRI giocatori restano fuori. Si
+        // raggiungono dal flusso "Ricevi" con conferma esplicita.
+        if (!c.playerIsLocal) {
+            DebugLog::line("box remoto: %s di '%s' non e' di questo giocatore, salto",
+                           gameInfo(c.type).gameTag, c.playerLabel.c_str());
+            continue;
+        }
         // B fra un download e l'altro (stesso sondaggio del piano bulk):
         // su WiFi instabile ognuno puo' prendere 8s di timeout.
         if (bulkCancelPressed()) {
@@ -2384,7 +2480,12 @@ void UI::openRemoteBox() {
             break;
         }
         const GameInfo& gi = gameInfo(c.type);
-        std::string tmpPath = tmpDir + gi.gameTag + "_box.tmp";
+        // Un tmp per CANDIDATO, non per gioco: con piu' giocatori sullo
+        // stesso gioco le righe condividono il gameTag e si
+        // sovrascriverebbero il file temporaneo a vicenda.
+        std::string tmpPath = tmpDir + gi.gameTag + "_" +
+                              (c.playerKey.empty() ? std::string("legacy") : c.playerKey) +
+                              "_box.tmp";
         std::string dlErr;
         if (!remoteSyncDownload(host, token, c.remoteSavePath, tmpPath, dlErr)) {
             DebugLog::line("box remoto: download fallito per %s: %s", gi.gameTag, dlErr.c_str());

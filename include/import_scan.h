@@ -24,6 +24,12 @@ struct ImportedGame {
     bool hasSave = true;   // false = ROM found with no matching save (Settings::
                             // showRomsWithoutSave()) — launch-only entry, no
                             // box/party/items to edit until a save exists.
+    // Identita' giocatore quando il save non e' un file leggibile qui (save
+    // nativo Switch con marker "save:/..."): precalcolata sul main thread da
+    // appendNativeSwitchSaveCandidates e usata dal sync per separare i
+    // profili. Vuota = sconosciuta (fallback: comportamento storico).
+    std::string playerKey;
+    std::string playerLabel;
 };
 
 // Scans every enabled entry in `paths` for a Gen3 GBA save (128KB, valid

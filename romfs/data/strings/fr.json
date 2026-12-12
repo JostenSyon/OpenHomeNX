@@ -316,5 +316,6 @@
     "extract_wp_title": "Extraire fonds depuis ROMs",
     "extract_wp_done": "Installés {0} fonds depuis {1} ROM(s).",
     "extract_wp_none": "Aucun fond trouvé dans les ROMs.",
-    "wp_picker_title": "Fonds des boîtes"
+    "wp_picker_title": "Fonds des boîtes",
+    "devsync_other_player": "Cette sauvegarde appartient à un autre joueur ({0}). Elle n'est jamais écrasée automatiquement."
 }
