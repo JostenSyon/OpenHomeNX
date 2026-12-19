@@ -12,3 +12,10 @@
 // Una sola lettura per sessione (cache), mai fatale: se il cfg manca o non
 // si parse, "" e tutto resta come prima. Logga sempre l'esito.
 std::string retroarchSaveDir();
+
+// Cartella dove l'emulatore tiene il save di un sistema ("gba"/"gbc"/"gb"/"nds"),
+// con '/' finale; "" se i save stanno accanto alle ROM.
+//  - dArkOS: retroarchSaveDir() + <sys>/ (sort_savefiles_by_core_name).
+//  - ZyperOS: /mnt/SDCARD/Saves/ piatta, uguale per tutti i sistemi.
+// Unica fonte: non comporre mai "raDir + sys" a mano.
+std::string retroarchSaveDirForSys(const std::string& sys);

@@ -156,7 +156,10 @@ int main(int argc, char* argv[]) {
 #ifdef OH_LINUX
     // Copertina ES (merge gamelist.xml condiviso con le altre port):
     // idempotente, no-op se tutto c'e'. Dopo DebugLog::init perche' logga li'.
-    esCoverEnsure(basePath);
+    // ZyperOS non usa EmulationStation: la sua lista port e' del suo launcher,
+    // non vanno creati gamelist.xml / images in Roms/Ports.
+    if (!PlatformEnv::isZyperOS()) esCoverEnsure(basePath);
+    else DebugLog::line("es cover: ZyperOS, skip");
 #endif
 
     // Language must be known before any UI that shows translated strings
@@ -272,7 +275,8 @@ int main(int argc, char* argv[]) {
     // Il prompt appare in home giochi/utenti quando il risultato è pronto.
     {
         std::string url, token, channel;
-        if (!pendingUpdate && netReady && readUpdateAutoCfg(basePath, url, token, channel)) {
+        if (!pendingUpdate && netReady &&
+            readUpdateAutoCfg(basePath, url, token, channel)) {
             bool beta = (channel == "beta") && url.empty();
             if (url.empty() && !beta)
                 url = githubReleasesUrl("JostenSyon", "OpenHomeNX");

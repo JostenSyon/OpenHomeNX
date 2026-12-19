@@ -1,6 +1,8 @@
 #include "emulator.h"
 #include "path_utils.h"
 #include "debug_log.h"
+#include "platform_env.h"
+#include "rominfo.h"
 #include "remote_sync.h" // sysFolderForUpload(): stessa mappa sistema usata
                          // da receive/scan, qui NON se ne duplica una
 #include <sys/stat.h>
@@ -71,6 +73,14 @@ std::string romInDir(const std::string& dir, const std::string& base,
 
 std::string findMgba() {
 #ifdef OH_LINUX
+    // ZyperOS non ha RetroArch: i giochi li lancia il suo launcher (zyperos.elf
+    // + diatom) e da un port non c'e' un modo documentato per chiedergli di
+    // avviarne uno. Qui "nessun emulatore": l'app gestisce box/save/pokedex e
+    // "Avvia gioco" resta spento (vedi UI::requestLaunchGame, che lo spiega).
+    if (PlatformEnv::isZyperOS()) {
+        DebugLog::line("emulator: ZyperOS, avvio giochi non supportato");
+        return "";
+    }
     // R36S / ArkOS: emulatore = RetroArch (installato di sistema).
     static const char* kCandidates[] = {
         "/usr/bin/retroarch",
@@ -134,12 +144,43 @@ std::string findRomForSave(const std::string& savePath, GameType g) {
     std::string stem = fileName(base); // solo il nome, senza dir
     std::string hit;
 #ifdef OH_LINUX
-    if (!sys.empty()) hit = romInDir(std::string(romsDir()) + sys, stem, exts);
+    if (!sys.empty()) hit = romInDir(PlatformEnv::romDirForSys(sys), stem, exts);
     // Layout non standard: ROM sparse direttamente in /roms/.
     if (hit.empty()) hit = romInDir(romsDir(), stem, exts);
 #else
     // Switch: sdmc:/roms/ piatto.
     hit = romInDir(romsDir(), stem, exts);
+#endif
+#ifdef OH_LINUX
+    // Gen1/Gen2 con nome save diverso dalla ROM (es. "Pokemon Crystal.srm" vs
+    // "Pokemon Versione Cristallo.gbc"): abbina per GIOCO letto dai byte del
+    // save e dall'header ROM, ma solo se in cartella c'e' UNA ROM di quel
+    // gioco (se ce ne sono piu', meglio nessuna che quella sbagliata).
+    if (hit.empty() && !sys.empty() && (isGen1File(g) || isGen2File(g))) {
+        std::string gameKey;
+        if (RomInfo::saveGameKey(savePath, gameKey) && !gameKey.empty()) {
+            std::string rdir = PlatformEnv::romDirForSys(sys);
+            std::string found;
+            int n = 0;
+            if (DIR* d = opendir(rdir.c_str())) {
+                while (struct dirent* e = readdir(d)) {
+                    std::string nm = e->d_name;
+                    size_t dot = nm.find_last_of('.');
+                    if (dot == std::string::npos) continue;
+                    std::string ex = nm.substr(dot);
+                    for (char& c : ex) c = (char)std::tolower((unsigned char)c);
+                    if (ex != ".gb" && ex != ".gbc") continue;
+                    RomInfo::Info ri;
+                    if (RomInfo::detect(rdir + nm, ri) && ri.game == gameKey) {
+                        found = rdir + nm;
+                        n++;
+                    }
+                }
+                closedir(d);
+            }
+            if (n == 1) hit = found;
+        }
+    }
 #endif
     if (!hit.empty())
         DebugLog::line("findRomForSave: ROM '%s' trovata via dir scan (save %s)",

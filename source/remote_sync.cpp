@@ -3,6 +3,7 @@
 #include "path_utils.h"
 #include "player_identity.h"
 #include "retroarch_cfg.h"
+#include "platform_env.h"
 #include "sync_fingerprint.h"
 #include "debug_log.h"
 #include "settings_cfg.h"
@@ -1663,10 +1664,7 @@ void remoteSyncAutoBootMain(void*) {
                     dd = raDir;
                 } else {
                     std::string sys = sysFolderForUpload(c.type);
-                    if (!sys.empty()) {
-                        if (!dd.empty() && dd.back() != '/') dd += "/";
-                        dd += sys + "/";
-                    }
+                    if (!sys.empty()) dd = PlatformEnv::romDirForSys(sys);
                 }
 #endif
             }

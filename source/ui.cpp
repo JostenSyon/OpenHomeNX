@@ -338,8 +338,15 @@ bool UI::init() {
     // via SDL_GAMECONTROLLERCONFIG_FILE prima di aprire il pad; facciamo lo
     // stesso qui. File assente/non ArkOS -> ritorna -1, nessun problema,
     // resta solo il fallback raw-joybutton gia' in ui_input.cpp.
-    int nMap = SDL_GameControllerAddMappingsFromFile("/opt/inttools/gamecontrollerdb.txt");
-    DebugLog::line("pad: SDL_GameControllerAddMappingsFromFile -> %d", nMap);
+    // ZyperOS: la mappatura arriva dallo script di avvio via
+    // SDL_GAMECONTROLLERCONFIG_FILE (PM_SDL_LINE), SDL la carica da solo.
+    if (!PlatformEnv::isZyperOS()) {
+        int nMap = SDL_GameControllerAddMappingsFromFile("/opt/inttools/gamecontrollerdb.txt");
+        DebugLog::line("pad: SDL_GameControllerAddMappingsFromFile -> %d", nMap);
+    } else {
+        const char* f = std::getenv("SDL_GAMECONTROLLERCONFIG_FILE");
+        DebugLog::line("pad: ZyperOS, mappatura da %s", f && f[0] ? f : "(default SDL)");
+    }
 #endif
 
     // Open game controller
@@ -1369,7 +1376,23 @@ void UI::run(const std::string& basePath, const std::string& savePath) {
             // dedicato): parte dallo stesso gate, consuma il poll una volta.
             // I marker save:/ si risolvono QUI sul main (mount rapidi mai sul
             // worker): lo snapshot passato al worker ha solo path reali.
-            if (!autoBootLaunched_) {
+            // Senza profilo giocatore l'autoboot non parte (lo chiede il
+            // primo sync manuale o la riga Profilo in Impostazioni).
+#ifdef OH_LINUX
+            // R36S/ZyperOS: sync attivo (hub associato o autoboot) ma nessun
+            // profilo -> lo chiede subito, una volta per avvio (tastiera a
+            // schermo). Annullando l'autoboot resta fermo.
+            if (!profilePromptDone_ && Settings::profileName().empty() &&
+                (!Settings::syncServerInstance().empty() || Settings::syncAutoBoot()) &&
+                screen_ == AppScreen::GameSelector && !anyPopupOpen()) {
+                profilePromptDone_ = true;
+                editProfile();
+            }
+            const bool profileOk = !Settings::profileName().empty();
+#else
+            const bool profileOk = true; // Switch: identita' OT/TID come prima
+#endif
+            if (!autoBootLaunched_ && profileOk) {
                 autoBootLaunched_ = true;
                 std::vector<ImportedGame> snap = importedGames_;
                 // importedGames_ = scanImportPaths(), solo ROM in sdmc:/roms/:

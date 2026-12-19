@@ -277,7 +277,7 @@
     "cleargalcache_body": "Força a reconstrução dos cartões de pré-visualização da Galeria (equipe, Pokédex, tempo de jogo) a partir dos saves na próxima vez que abrir cada jogo. Nada é alterado nos próprios jogos. Continuar?",
     "cleargalcache_done": "Cache da Galeria limpo.",
     "scraper_boxart_title": "Atualizar boxart (ROM)",
-    "scraper_boxart_done": "Boxart: {0}/{1} encontradas.",
+    "scraper_boxart_done": "Concluído! {0} de {1} capas encontradas.\nPressione um botão para fechar.",
     "scraper_boxart_offline": "Rede indisponível: usando apenas capas locais.",
     "scraper_boxart_clear": "Limpar cache de boxart",
     "scraper_boxart_clear_body": "Remove as capas 2D baixadas/copiadas. Voltam os mosaicos compostos (logo + fundo). Continuar?",
@@ -317,5 +317,13 @@
     "extract_wp_done": "Instalados {0} fundos de {1} ROM(s).",
     "extract_wp_none": "Sem fundos nas ROMs.",
     "wp_picker_title": "Fundos das caixas",
-    "devsync_other_player": "Este save pertence a outro jogador ({0}). Nunca é sobrescrito automaticamente."
+    "devsync_other_player": "Este save pertence a outro jogador ({0}). Nunca é sobrescrito automaticamente.",
+    "launch_zyperos_note": "No ZyperOS, os jogos são iniciados pelo menu do ZyperOS. Feche o OpenHomeNX e inicie o jogo por lá.",
+    "update_zyperos_note": "No ZyperOS, o OpenHomeNX é atualizado pela R36S Store.",
+    "profile_row": "Perfil",
+    "profile_pick_title": "Quem joga? Escolha seu perfil",
+    "profile_kb_header": "Seu nome de perfil (letras e números)",
+    "profile_pad_hint": "D-pad: mover   B: digitar   X: apagar   Start: OK   A: cancelar",
+    "set_emu_zyperos": "Gerido pelo ZyperOS",
+    "devsync_checking": "Comparando saves…"
 }

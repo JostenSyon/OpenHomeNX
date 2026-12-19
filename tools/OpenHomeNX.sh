@@ -6,7 +6,19 @@
 # il controllo non appena ./OpenHomeNX termina.
 set -e
 
-export HOME=/home/ark
+# Ambiente: dArkOS (default, invariato) oppure ZyperOS (/mnt/SDCARD/ZyperOS).
+# Un solo pacchetto per entrambi: tutto cio' che cambia passa da $ZYPER.
+ZYPER=0
+if [ -d /mnt/SDCARD/ZyperOS ]; then ZYPER=1; fi
+
+if [ "$ZYPER" = 1 ]; then
+  # ZyperOS: HOME lo da' il suo launch.sh ($USERDATA_PATH); /home/ark non esiste.
+  if [ -z "${HOME:-}" ]; then export HOME="${USERDATA_PATH:-/tmp}"; fi
+  # Un trasferimento via Wi-Fi/USB non conserva il permesso di esecuzione.
+  chmod 755 "$(dirname "$(readlink -f "$0")")/openhomenx/OpenHomeNX" 2>/dev/null || true
+else
+  export HOME=/home/ark
+fi
 # Dir dati location-aware: formato port unico (OpenHomeNX.sh in /roms/ports/
 # con dati in openhomenx/ accanto) prima, installazione legacy poi. Risolvere
 # rispetto alla posizione dello script copre anche SD2 (/roms2/ports).
@@ -17,9 +29,25 @@ else
   cd /home/ark/OpenHomeNX
 fi
 
-# Env SDL per il driver GPU Mali (R36S)
+# Env SDL
 export SDL_VIDEODRIVER=kmsdrm
-export SDL_VIDEO_EGL_DRIVER=libmali.so
+if [ "$ZYPER" = 1 ]; then
+  # ZyperOS: il suo SDL e' patchato e vede gia' il pad, ma la mappatura dei
+  # tasti sta in portmaster/device.txt (PM_SDL_LINE; A = BTN_EAST). Niente
+  # PortMaster ne' gptokeyb: l'app usa SDL_GameController, basta la riga.
+  # Riga vuota = vale la mappatura di default di SDL.
+  L=""
+  if [ -r /mnt/SDCARD/ZyperOS/portmaster/device.txt ]; then
+    L=$( . /mnt/SDCARD/ZyperOS/portmaster/device.txt >/dev/null 2>&1; printf '%s' "${PM_SDL_LINE:-}" ) || L=""
+  fi
+  printf '%s\n' "$L" > /tmp/gamecontrollerdb.txt
+  export SDL_GAMECONTROLLERCONFIG_FILE=/tmp/gamecontrollerdb.txt
+  # Log leggibile da fuori (stderr dell'app: "ohnx: ..."), tenuto piccolo.
+  if [ -f run.log ] && [ "$(wc -c < run.log)" -gt 262144 ]; then : > run.log; fi
+else
+  # Driver GPU Mali (R36S dArkOS)
+  export SDL_VIDEO_EGL_DRIVER=libmali.so
+fi
 
 # Loop launcher: quando l'app esce, distingue i tre casi.
 #  - l'app ha avviato un gioco (fork di RetroArch, poi esce): aspetta che
@@ -31,13 +59,21 @@ export SDL_VIDEO_EGL_DRIVER=libmali.so
 relaunched=0
 while true; do
   rc=0
-  ./OpenHomeNX || rc=$?
+  if [ "$ZYPER" = 1 ]; then
+    ./OpenHomeNX >> run.log 2>&1 || rc=$?
+  else
+    ./OpenHomeNX || rc=$?
+  fi
 
   if [ $rc -eq 42 ] && [ $relaunched -eq 0 ]; then
     relaunched=1
     sleep 2
     continue
   fi
+
+  # ZyperOS: nessun RetroArch da attendere (i giochi li lancia il suo menu),
+  # a fine app si torna direttamente al launcher di ZyperOS.
+  if [ "$ZYPER" = 1 ]; then break; fi
 
   # RetroArch impiega qualche secondo a partire (sh + caricamento core
   # e rom da SD): un solo pgrep subito dopo l'uscita lo manca, ES riprende
@@ -56,4 +92,4 @@ while true; do
     continue
   fi
   break
-done
+done; exit 0  # stessa riga: se un aggiornamento interno riscrive questo script mentre gira, la shell non legge altro

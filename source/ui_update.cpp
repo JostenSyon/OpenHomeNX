@@ -1,6 +1,8 @@
 #include "ui.h"
+#include <cstdlib>
 #include "ui_util.h"
 #include "i18n.h"
+#include "platform_env.h"
 #include "crypto_engine.h"
 #include "debug_log.h"
 #include "nro_version.h"
@@ -629,18 +631,59 @@ UI::NetCancelResult UI::downloadFileCancel(const std::string& url, const std::st
 // Scompatta uno zip sopra la root (percorsi home/... o roms/... dentro
 // l'archivio, secondo il formato del pacchetto). fork+exec di /usr/bin/unzip
 // (presente su ArkOS/dArkOSen), niente shell.
+// ZyperOS: stesso metodo di R36S Store. Si estrae in una cartella di appoggio
+// sulla stessa SD e poi ogni file va al suo posto con un rename: un file NUOVO
+// sostituisce quello vecchio, che resta aperto a chi lo sta usando (il binario
+// in esecuzione, il launcher .sh). Mai riscrittura sul posto (ETXTBSY).
+static bool moveTreeInto(const std::string& srcDir, const std::string& dstDir, std::string& err) {
+    DIR* d = opendir(srcDir.c_str());
+    if (!d) { err = "opendir " + srcDir; return false; }
+    bool ok = true;
+    while (struct dirent* e = readdir(d)) {
+        std::string nm = e->d_name;
+        if (nm == "." || nm == "..") continue;
+        std::string src = srcDir + "/" + nm, dst = dstDir + "/" + nm;
+        struct stat st;
+        if (stat(src.c_str(), &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            mkdir(dst.c_str(), 0755); // esiste gia': va bene (exFAT ignora maiuscole)
+            if (!moveTreeInto(src, dst, err)) { ok = false; break; }
+        } else if (std::rename(src.c_str(), dst.c_str()) != 0) {
+            err = "rename " + nm;
+            ok = false;
+            break;
+        }
+    }
+    closedir(d);
+    return ok;
+}
+
 static bool unzipToRoot(const std::string& zipPath, std::string& err) {
+    const bool zy = PlatformEnv::isZyperOS();
+    const std::string stage = "/mnt/SDCARD/.ohnx-stage";
     pid_t pid = fork();
     if (pid < 0) { err = "fork fallita"; return false; }
     if (pid == 0) {
-        execl("/usr/bin/unzip", "unzip", "-o", "-q", zipPath.c_str(), "-d", "/", (char*)nullptr);
+        if (zy) {
+            // pulizia di un residuo e cartella di appoggio
+            std::string rmcmd = "rm -rf '" + stage + "' && mkdir -p '" + stage + "'";
+            if (std::system(rmcmd.c_str()) != 0) _exit(126);
+        }
+        execl("/usr/bin/unzip", "unzip", "-o", "-q", zipPath.c_str(), "-d",
+              zy ? stage.c_str() : "/", (char*)nullptr);
         _exit(127); // execl fallita
     }
     int status = 0;
     while (waitpid(pid, &status, 0) < 0) {}
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
         err = "unzip rc=" + std::to_string(WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+        if (zy) std::system(("rm -rf '" + stage + "'").c_str());
         return false;
+    }
+    if (zy) {
+        bool ok = moveTreeInto(stage, "/mnt/SDCARD", err);
+        std::system(("rm -rf '" + stage + "'").c_str());
+        return ok;
     }
     return true;
 }

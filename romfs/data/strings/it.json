@@ -212,6 +212,7 @@
     "launch_game_title": "Avvia gioco",
     "launch_game_confirm": "Avviare {0}? OpenHomeNX si chiuderà.",
     "launch_game_failed": "Impossibile avviare il gioco.",
+    "launch_zyperos_note": "Su ZyperOS i giochi si avviano dal menu di ZyperOS. Chiudi OpenHomeNX e avvia il gioco da lì.",
     "launch_game_button": "Avvia",
     "launcher_install_confirm": "Vuoi creare un collegamento a OpenHomeNX sul Menu Home? Potrai avviarla direttamente, senza più tenere premuto R su un gioco.",
     "launcher_install_ok": "Fatto! Trovi OpenHomeNX anche sul Menu Home.",
@@ -334,6 +335,7 @@
     "job_cancelling": "Annullo...",
     "update_title": "Aggiornamento",
     "update_net_off": "Sorgente di rete impostata ({0})\nma la rete è spenta in questo avvio. Controllati solo SD/USB.",
+    "update_zyperos_note": "Su ZyperOS OpenHomeNX si aggiorna da R36S Store.",
     "update_contacting": "Contatto {0} ...",
     "update_unreachable": "Sorgente di rete irraggiungibile.\n{0}\n({1})\n\nControllati solo SD/USB.",
     "update_avail_net_title": "Aggiornamento disponibile (rete)",
@@ -558,7 +560,7 @@
     "cleargalcache_body": "Forza la ricostruzione delle schede anteprima della Galleria (squadra, Pokédex, tempo di gioco) dai save la prossima volta che apri ogni gioco. Non tocca nulla nei giochi stessi. Continuare?",
     "cleargalcache_done": "Cache Galleria ripulita.",
     "scraper_boxart_title": "Aggiorna boxart (ROM)",
-    "scraper_boxart_done": "Boxart: {0}/{1} trovate ({2} saltate).",
+    "scraper_boxart_done": "Fatto! {0} copertine trovate su {1} giochi ({2} saltate).\nPremi un tasto per chiudere.",
     "scraper_boxart_retry": "Riprovarle ora?",
     "scraper_boxart_offline": "Rete non disponibile: uso solo cover locali.",
     "scraper_boxart_clear": "Pulisci cache boxart",
@@ -600,5 +602,11 @@
     "extract_wp_title": "Estrai sfondi dalle ROM",
     "extract_wp_done": "Installati {0} sfondi da {1} ROM.",
     "extract_wp_none": "Nessuno sfondo trovato nelle ROM.",
-    "wp_picker_title": "Sfondi box"
+    "wp_picker_title": "Sfondi box",
+    "profile_row": "Profilo",
+    "profile_pick_title": "Chi gioca? Scegli il tuo profilo",
+    "profile_kb_header": "Il tuo nome profilo (lettere e numeri)",
+    "profile_pad_hint": "D-pad: muovi   B: scrivi   X: cancella   Start: OK   A: annulla",
+    "set_emu_zyperos": "Gestito da ZyperOS",
+    "devsync_checking": "Confronto i save…"
 }

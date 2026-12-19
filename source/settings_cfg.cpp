@@ -276,6 +276,14 @@ void setSyncMode(int v) {
     if (v > 2) v = 2;
     setInt("sync_mode", v);
 }
+std::string profileName() {
+    auto it = g_kv.find("profile_name");
+    return (it == g_kv.end()) ? "" : it->second;
+}
+void setProfileName(const std::string& v) {
+    g_kv["profile_name"] = v;
+    save();
+}
 std::string syncServerInstance() {
     auto it = g_kv.find("sync_instance");
     return (it == g_kv.end()) ? "" : it->second;

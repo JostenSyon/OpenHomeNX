@@ -26,6 +26,13 @@ struct PlayerIdentity {
     std::string label;   // per la UI, es. "MARIO (ID 4660)"; "" se !known
 };
 
+// Profilo giocatore scelto dall'utente (Settings::profileName). Se impostato
+// e' l'identita' di TUTTI i save di questo dispositivo, qualunque sia l'OT nel
+// save: chiave "<NOME>-0000" (stessa forma delle chiavi OT-TID, quindi i nomi
+// file sull'hub e i controlli esistenti restano validi). known=false se il
+// profilo non e' impostato.
+PlayerIdentity playerIdentityFromProfile();
+
 // Legge OT/TID dal save su disco. Riusa SaveFile (setGameType + load) e i
 // campi dsOtName_/dsTid_ gia' popolati da ogni loader: nessun parser nuovo,
 // nessuna crittografia duplicata. Costo: un load completo del save, quindi

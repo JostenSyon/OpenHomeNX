@@ -1,6 +1,7 @@
 // Vedi retroarch_cfg.h. Solo standard C++, niente SDL/libnx: compila
 // identico su Switch, Linux e host (fuori Linux ritorna subito "").
 #include "retroarch_cfg.h"
+#include "platform_env.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -32,6 +33,9 @@ std::string trim(const std::string& s) {
 
 std::string retroarchSaveDir() {
 #ifdef OH_LINUX
+    // ZyperOS non ha RetroArch ne' retroarch.cfg: i save (<ROM>.srm) stanno
+    // tutti in /mnt/SDCARD/Saves/ (verificato su launch.sh: --save $SAVES_PATH).
+    if (PlatformEnv::isZyperOS()) return PlatformEnv::zyperSavesDir();
     // Cache di sessione: il cfg non cambia mentre giriamo (e se l'utente lo
     // tocca, basta riavviare l'app — come fa RetroArch stesso).
     static bool done = false;
@@ -79,6 +83,18 @@ std::string retroarchSaveDir() {
     }
     return cached;
 #else
+    return "";
+#endif
+}
+
+std::string retroarchSaveDirForSys(const std::string& sys) {
+#ifdef OH_LINUX
+    std::string raDir = retroarchSaveDir();
+    if (raDir.empty()) return "";
+    if (PlatformEnv::isZyperOS() || sys.empty()) return raDir; // piatta
+    return raDir + sys + "/";
+#else
+    (void)sys;
     return "";
 #endif
 }

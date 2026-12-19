@@ -46,6 +46,10 @@ if [ "$PORT" = "1" ]; then
   cp "$PROJ/tools/OpenHomeNX.sh" "$PKG/roms/ports/OpenHomeNX.sh"
   cp "$TOPDIR/port-meta/port.json" "$TOPDIR/port-meta/README.md" "$PKG/roms/ports/openhomenx/"
   cp "$PROJ/romfs/splash.png" "$PKG/roms/ports/openhomenx/screenshot.png"
+  # Copertina verticale (512x656) per lo scaffale Ports di ZyperOS: la legge da
+  # roms/ports/.media/<nome script>.png. Cartella nascosta: dArkOS la ignora.
+  mkdir -p "$PKG/roms/ports/.media"
+  cp "$TOPDIR/port-meta/zyperos-cover.png" "$PKG/roms/ports/.media/OpenHomeNX.png"
   # Versione installata: la legge R36S Store (anche se l'app si aggiorna da sola
   # con unzip -o, il file viaggia nello stesso zip e si aggiorna con lei).
   printf '%s\n' "$VERSION" > "$PKG/roms/ports/openhomenx/version.txt"

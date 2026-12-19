@@ -4,6 +4,7 @@
 #include <sys/types.h>
 #include <cstdio>
 #include <fstream>
+#include "platform_env.h"
 
 inline bool fileExists(const std::string& p) {
     struct stat st;
@@ -38,11 +39,8 @@ inline std::string dirName(const std::string& p) {
 // Cartella ROM scrivibile per i download file-backed: sdmc su Switch,
 // /roms assoluto su Linux/R36S (niente sdmc: li').
 inline std::string romsDir() {
-#ifdef OH_LINUX
-    return "/roms/";
-#else
-    return "sdmc:/roms/";
-#endif
+    // "/roms/" su dArkOS, Roms/ della SD su ZyperOS, "sdmc:/roms/" su Switch
+    return PlatformEnv::romsRoot();
 }
 
 // Accesso agli asset romfs. Su Switch e' un mount vero ("romfs:/..."), su

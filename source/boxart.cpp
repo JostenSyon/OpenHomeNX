@@ -1,4 +1,5 @@
 #include "boxart.h"
+#include "platform_env.h"
 #include "debug_log.h"
 #include "emulator.h"
 #include "rominfo.h"
@@ -322,6 +323,8 @@ std::string ssSystemId(const std::string& sysdirLower); // avanti (definito sott
 // rompi lo scraper intero solo perche' l'utente non ha sottocartelle.
 std::string sysFromRom(const std::string& romPath) {
     std::string d = toLowerStr(dirName(parentDir(romPath)));
+    // ZyperOS: cartelle col nome esteso ("Game Boy Advance" -> gba).
+    if (const char* z = PlatformEnv::sysFromZyperFolderLower(d); z[0]) d = z;
     if (!libretroRepo(d).empty() || !ssSystemId(d).empty()) return d;
     // Fallback: estensione file (header RomInfo e' piu' costoso e non serve
     // per distinguere gba/gbc/gb/nds qui).
@@ -345,6 +348,17 @@ std::string sysFromRom(const std::string& romPath) {
             return "gb";
         if (ri.game == "gold" || ri.game == "silver" || ri.game == "crystal")
             return "gbc";
+    }
+    // Save senza ROM (es. Saves/Pokemon Crystal.srm su ZyperOS): il sistema
+    // si ricava dal gioco letto nei byte del save.
+    {
+        std::string gk;
+        if (RomInfo::saveGameKey(romPath, gk) && !gk.empty()) {
+            if (gk == "emerald" || gk == "ruby" || gk == "sapphire" ||
+                gk == "firered" || gk == "leafgreen") return "gba";
+            if (gk == "red" || gk == "blue" || gk == "yellow") return "gb";
+            if (gk == "gold" || gk == "silver" || gk == "crystal") return "gbc";
+        }
     }
     return d; // lascia "roms" per il log, ma almeno ci abbiamo provato
 }
@@ -543,6 +557,16 @@ static bool hasHardcodedArt(const std::string& romPath) {
 
 std::string findCachedCover(const std::string& basePath, const std::string& romPath) {
     if (romPath.empty()) return "";
+    // ZyperOS: copertina dello scaffale in <cartella ROM>/.media/<nome ROM>.png
+    // (scaricata dal suo scraper): e' gia' "locale", precede la cache nostra.
+    if (PlatformEnv::isZyperOS()) {
+        std::string dir = parentDir(romPath);
+        while (!dir.empty() && dir.back() == '/') dir.pop_back();
+        std::string z = dir + "/.media/" + stemOf(romPath);
+        for (const char* e : {".png", ".jpg", ".jpeg"}) {
+            if (fileExists(z + e)) return z + e;
+        }
+    }
     std::string sys = sysFromRom(romPath);
     if (sys.empty()) sys = "rom";
     std::string base = basePath + "cache/covers/" + sys + "/" + stemOf(romPath);

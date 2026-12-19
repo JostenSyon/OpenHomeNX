@@ -38,6 +38,8 @@ std::vector<std::string> canonicalNamesForGame(const std::string& game);
 // (detectGen1/2Version) o dalla keyword nel nome, lingua dal match fuzzy
 // del nome contro i nomi No-Intro. False se non identificabile.
 bool saveGameLang(const std::string& path, std::string& game, std::string& lang);
+// Solo il gioco (senza lingua certa); vedi rominfo.cpp.
+bool saveGameKey(const std::string& path, std::string& game);
 
 // Piano di rinomina: ROM + file associati stesso basename (.sav/.srm/.dsv
 // .state/.state.auto/.rtc/.bak) + patch <path> in gamelist.xml.

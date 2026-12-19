@@ -57,6 +57,12 @@ int syncMode();
 void setSyncMode(int v);
 // Istanza mDNS associata (es. "OHN X-Hub-Mac"): pairing stabile oltre il DHCP.
 std::string syncServerInstance();
+// Profilo giocatore del sync hub: UN nome per tutto il dispositivo, scelto
+// dall'utente (o "Slot N" su R36S, dove non c'e' tastiera). Quando e' impostato,
+// l'identita' di ogni save e' questo profilo, non l'OT/TID letto dal save.
+// "" = non ancora scelto (si chiede al primo sync).
+std::string profileName();
+void setProfileName(const std::string& v);
 void setSyncServerInstance(const std::string& v);
 // Sync dei salvataggi col server all'avvio (thread dedicato, solo casi
 // one-sided: conflitti mai toccati in automatico).

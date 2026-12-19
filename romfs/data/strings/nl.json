@@ -277,7 +277,7 @@
     "cleargalcache_body": "Dwingt af dat de voorbeeldkaarten van de Galerij (team, Pokédex, speeltijd) opnieuw worden opgebouwd uit de saves de volgende keer dat je elk spel opent. Er wordt niets in de spellen zelf aangepast. Doorgaan?",
     "cleargalcache_done": "Galerijcache gewist.",
     "scraper_boxart_title": "Boxart bijwerken (ROM)",
-    "scraper_boxart_done": "Boxart: {0}/{1} gevonden.",
+    "scraper_boxart_done": "Klaar! {0} van {1} covers gevonden.\nDruk op een knop om te sluiten.",
     "scraper_boxart_offline": "Netwerk niet beschikbaar: alleen lokale covers worden gebruikt.",
     "scraper_boxart_clear": "Boxartcache wissen",
     "scraper_boxart_clear_body": "Verwijdert gedownloade/gekopieerde 2D-covers. Samengestelde tegels (logo + achtergrond) keren terug. Doorgaan?",
@@ -317,5 +317,13 @@
     "extract_wp_done": "{0} achtergronden uit {1} ROM(s) geïnstalleerd.",
     "extract_wp_none": "Geen achtergronden in ROMs.",
     "wp_picker_title": "Box-achtergronden",
-    "devsync_other_player": "Deze save hoort bij een andere speler ({0}). Wordt nooit automatisch overschreven."
+    "devsync_other_player": "Deze save hoort bij een andere speler ({0}). Wordt nooit automatisch overschreven.",
+    "launch_zyperos_note": "Op ZyperOS start je spellen vanuit het ZyperOS-menu. Sluit OpenHomeNX af en start het spel daar.",
+    "update_zyperos_note": "Op ZyperOS wordt OpenHomeNX bijgewerkt via de R36S Store.",
+    "profile_row": "Profiel",
+    "profile_pick_title": "Wie speelt er? Kies je profiel",
+    "profile_kb_header": "Je profielnaam (letters en cijfers)",
+    "profile_pad_hint": "D-pad: bewegen   B: typen   X: wissen   Start: OK   A: annuleren",
+    "set_emu_zyperos": "Beheerd door ZyperOS",
+    "devsync_checking": "Saves vergelijken…"
 }

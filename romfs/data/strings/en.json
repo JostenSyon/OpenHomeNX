@@ -212,6 +212,7 @@
     "launch_game_title": "Launch game",
     "launch_game_confirm": "Launch {0}? OpenHomeNX will close.",
     "launch_game_failed": "Could not launch the game.",
+    "launch_zyperos_note": "On ZyperOS, games start from the ZyperOS menu. Close OpenHomeNX and launch the game from there.",
     "launch_game_button": "Launch",
     "launcher_install_confirm": "Create a Home Menu shortcut for OpenHomeNX? You will be able to launch it directly, no more holding R over a game.",
     "launcher_install_ok": "Done! You will find OpenHomeNX on your Home Menu.",
@@ -334,6 +335,7 @@
     "job_cancelling": "Cancelling...",
     "update_title": "Update",
     "update_net_off": "Network source set ({0})\nbut networking is off on this boot. Only SD/USB were checked.",
+    "update_zyperos_note": "On ZyperOS, OpenHomeNX is updated from R36S Store.",
     "update_contacting": "Contacting {0} ...",
     "update_unreachable": "Network source: could not reach it.\n{0}\n({1})\n\nChecked SD/USB only.",
     "update_avail_net_title": "Update available (network)",
@@ -558,7 +560,7 @@
     "cleargalcache_body": "Forces the Gallery preview cards (party, Pokédex, play time) to be rebuilt from the save files next time you open each game. Nothing in the games themselves is touched. Continue?",
     "cleargalcache_done": "Gallery cache cleared.",
     "scraper_boxart_title": "Update boxart (ROM)",
-    "scraper_boxart_done": "Boxart: {0}/{1} found ({2} skipped).",
+    "scraper_boxart_done": "Done! {0} covers found for {1} games ({2} skipped).\nPress any button to close.",
     "scraper_boxart_retry": "Retry skipped now?",
     "scraper_boxart_offline": "Network unavailable: using local covers only.",
     "scraper_boxart_clear": "Clear boxart cache",
@@ -600,5 +602,11 @@
     "extract_wp_title": "Extract wallpapers from ROMs",
     "extract_wp_done": "Installed {0} wallpapers from {1} ROM(s).",
     "extract_wp_none": "No Gen3 ROM wallpapers found.",
-    "wp_picker_title": "Box wallpapers"
+    "wp_picker_title": "Box wallpapers",
+    "profile_row": "Profile",
+    "profile_pick_title": "Who plays? Choose your profile",
+    "profile_kb_header": "Your profile name (letters and numbers)",
+    "profile_pad_hint": "D-pad: move   B: type   X: delete   Start: OK   A: cancel",
+    "set_emu_zyperos": "Managed by ZyperOS",
+    "devsync_checking": "Comparing saves…"
 }

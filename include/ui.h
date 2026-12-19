@@ -817,6 +817,17 @@ private:
     // Prima config a boot: scan mDNS, chooser se >1 hub, popup associazione.
     // Ritorna l'indice scelto o -1 (annulla). Solo server (role hub/legacy).
     int pickSyncHub(const std::vector<MdnsOhnxResult>& hubs);
+    // Profilo giocatore del sync (Settings::profileName). ensureProfile():
+    // se manca lo chiede (Switch: tastiera; R36S: scelta fra Slot 1..4) e lo
+    // salva; false se l'utente annulla. editProfile(): lo cambia da Impostazioni.
+    bool ensureProfile();
+    bool editProfile();
+    int pickFromList(const std::string& title, const std::vector<std::string>& items);
+    // Tastiera a schermo col D-pad (R36S/ZyperOS: niente swkbd). Lettere e
+    // numeri, max maxLen. Ritorna il testo o "" se annullato.
+    std::string promptTextPad(const std::string& title, const std::string& initial, int maxLen,
+                              bool full = false, bool mask = false);
+    bool profilePromptDone_ = false; // chiesto una volta per avvio
     // R36S: editor IP/porta col D-pad (niente tastiera virtuale). 5 campi
     // (4 ottetti + porta): sinistra/destra = campo, su/giu = valore (con
     // repeat), L/R = +/-10 (porta +/-100). true + out se confermato (A),

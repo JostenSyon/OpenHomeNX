@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "save_file.h"
+#include "settings_cfg.h"
 
 namespace {
 
@@ -37,8 +38,22 @@ std::string sanitizeOt(const std::string& ot) {
 
 } // namespace
 
+PlayerIdentity playerIdentityFromProfile() {
+    PlayerIdentity id;
+    std::string name = Settings::profileName();
+    if (name.empty()) return id;
+    id.known = true;
+    id.ot = name;
+    id.tid = 0;
+    id.key = sanitizeOt(name) + "-0000";
+    id.label = name;
+    return id;
+}
+
 PlayerIdentity playerIdentityFromTrainer(const std::string& ot, uint16_t tid) {
     PlayerIdentity id;
+    // Con un profilo scelto l'identita' e' quella, non l'OT del save.
+    if (!ot.empty() && !Settings::profileName().empty()) return playerIdentityFromProfile();
     if (ot.empty() || tid == 0) return id;  // TID 0 = header non popolato
     char hex[8];
     std::snprintf(hex, sizeof(hex), "%04X", tid);
@@ -54,6 +69,8 @@ PlayerIdentity playerIdentityFromSave(GameType type, const std::string& path) {
     SaveFile save;
     save.setGameType(type);
     if (!save.load(path)) return PlayerIdentity{};
+    // Profilo scelto: vale per ogni save leggibile, anche con TID 0.
+    if (!Settings::profileName().empty()) return playerIdentityFromProfile();
     std::string ot = save.dsOtName();
     uint16_t tid = save.dsTid();
     // Gen6/7: i loader riempiono solo l'OT dal primo mon della squadra, non
@@ -112,6 +129,7 @@ std::string playerLabelFromKey(const std::string& key) {
     std::string ot = key.substr(0, dash);
     unsigned tid = 0;
     std::sscanf(key.c_str() + dash + 1, "%x", &tid);
+    if (tid == 0) return ot; // chiave di profilo ("NOME-0000"): niente "ID 0"
     return ot + " (ID " + std::to_string(tid) + ")";
 }
 

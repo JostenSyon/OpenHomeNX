@@ -1,7 +1,9 @@
 #include "ui.h"
+#include <cctype>
 #include "path_utils.h"
 #include "player_identity.h"
 #include "retroarch_cfg.h"
+#include "platform_env.h"
 #include "ui_util.h"
 #include "i18n.h"
 #include "crypto_engine.h"
@@ -220,25 +222,25 @@ std::vector<std::string> receiveDestDirs(GameType type,
     };
 #ifdef OH_LINUX
     // 1) Canonica RA + sottocartella sistema.
-    std::string raDir = retroarchSaveDir();
-    if (!raDir.empty()) pushDir(raDir + (sys.empty() ? std::string() : sys));
+    std::string raDirSys = retroarchSaveDirForSys(sys);
+    if (!raDirSys.empty()) pushDir(raDirSys);
 #endif
     // 2) Accanto alle ROM, solo se quel path e' abilitato in Percorsi.
-    if (!sys.empty()) {
-        std::string romsSys = romsDir() + sys;
+    // ZyperOS: i save vivono solo in Saves/; un .srm dentro Roms/<sistema>/ e'
+    // rumore (ZyperOS lo tratta come file non-gioco) e duplica la voce nell'app.
+    if (!sys.empty() && !PlatformEnv::isZyperOS()) {
+        std::string romsSys = PlatformEnv::romDirForSys(sys);
         while (romsSys.size() > 1 && romsSys.back() == '/') romsSys.pop_back();
         for (const auto& e : paths) {
             if (!e.enabled) continue;
             std::string p = e.path;
             while (p.size() > 1 && p.back() == '/') p.pop_back();
-            if (p == romsSys || p == "/roms/" + sys) { pushDir(romsSys); break; }
+            if (p == romsSys) { pushDir(romsSys); break; }
         }
     }
     // 3) Fallback: niente RA e /roms/<sys> spenta -> la vecchia dir flat.
     if (out.empty()) {
-        std::string d = romsDir();
-        if (!sys.empty()) d += sys;
-        pushDir(d);
+        pushDir(PlatformEnv::romDirForSys(sys));
     }
     return out;
 }
@@ -249,6 +251,9 @@ std::vector<std::string> receiveDestDirs(GameType type,
 // extra scritte.
 int mirrorReceived(const std::string& receivedPath, GameType type,
                    const std::vector<ImportPathEntry>& paths) {
+    // ZyperOS: un solo save per gioco, in Saves/ (nessuna copia accanto
+    // alle ROM: produceva doppioni che l'app e il launcher vedevano due volte).
+    if (PlatformEnv::isZyperOS()) return 0;
     std::string name = fileName(receivedPath);
     size_t dot = name.find_last_of('.');
     std::string base = dot == std::string::npos ? name : name.substr(0, dot);
@@ -875,6 +880,224 @@ int UI::pickSyncHub(const std::vector<MdnsOhnxResult>& hubs) {
     }
     markDirty();
     return result;
+}
+
+// Chooser generico su stringhe (stesso aspetto di pickSyncHub). Ritorna
+// l'indice scelto o -1 (annulla).
+int UI::pickFromList(const std::string& title, const std::vector<std::string>& items) {
+    if (!renderer_ || items.empty()) return -1;
+    markDirty();
+    int sel = 0;
+    int result = -2;
+#ifdef OH_LINUX
+    const int POP_W = 560, POP_H = 340, ROW_H = 32;
+#else
+    const int POP_W = 640, POP_H = 420, ROW_H = 44;
+#endif
+    const int n = (int)items.size();
+    int popX = (SCREEN_W - POP_W) / 2;
+    int popY = (SCREEN_H - POP_H) / 2;
+    uint32_t lastStickMs = 0;
+    while (result == -2) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_QUIT) result = -1;
+            if (event.type == SDL_CONTROLLERBUTTONDOWN) {
+                if (event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_UP)
+                    sel = (sel - 1 + n) % n;
+                else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_DPAD_DOWN)
+                    sel = (sel + 1) % n;
+                else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_B)
+                    result = sel;
+                else if (event.cbutton.button == SDL_CONTROLLER_BUTTON_A)
+                    result = -1;
+            } else if (event.type == SDL_CONTROLLERAXISMOTION) {
+                if (event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY) {
+                    uint32_t now = SDL_GetTicks();
+                    if (now - lastStickMs > 180) {
+                        if (event.caxis.value < -12000) {
+                            sel = (sel - 1 + n) % n;
+                            lastStickMs = now;
+                        } else if (event.caxis.value > 12000) {
+                            sel = (sel + 1) % n;
+                            lastStickMs = now;
+                        }
+                    }
+                }
+            }
+        }
+        dimScreen();
+        drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+        drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
+        drawTextCentered(title, popX + POP_W / 2, popY + 18, T().text, fontLarge_);
+        const int listY = popY + 60;
+        int vis = std::min<int>(n, 5);
+        for (int i = 0; i < vis; i++) {
+            int idx = i;
+            if (n > 5) idx = std::clamp(sel - 2, 0, n - 5) + i;
+            int rowY = listY + i * ROW_H;
+            if (idx == sel) {
+                drawRoundRect(popX + 12, rowY, POP_W - 24, ROW_H - 6, 8, T().menuHighlight);
+                drawRoundRectOutline(popX + 12, rowY, POP_W - 24, ROW_H - 6, 8, T().cursor, 2);
+            }
+            drawText(items[(size_t)idx], popX + 28, rowY + 10, T().text, font_);
+        }
+        drawHintLineCentered(i18n::get(StrKey::FirstCfgHint), popX + POP_W / 2, popY + POP_H - 24, T().textDim);
+        SDL_RenderPresent(renderer_);
+        SDL_Delay(16);
+    }
+    markDirty();
+    return result;
+}
+
+// Tastiera a schermo per R36S/ZyperOS (nessuna swkbd). Griglia 10x4:
+// A-Z, 0-9 e tre tasti (Aa, <-, OK). D-pad = muove,
+// B (conferma) = digita, A = annulla, Start = OK.
+std::string UI::promptTextPad(const std::string& title, const std::string& initial, int maxLen,
+                              bool full, bool mask) {
+    if (!renderer_) return std::string();
+    markDirty();
+    std::string text;
+    for (unsigned char ch : initial)
+        if ((full ? (ch >= 32 && ch < 127) : (std::isalnum(ch) || ch == '-' || ch == '_' || ch == '.')) && (int)text.size() < maxLen) text.push_back((char)ch);
+    // QWERTY: cifre + "<-" (cancella) in alto, lettere, OK dopo la L,
+    // Aa (maiuscole/minuscole) prima della Z, "-", "_" e "." dopo la M.
+    // Pagina lettere (profilo: solo questa; "full" aggiunge #+ per i simboli).
+    std::vector<std::vector<std::string>> rowsAlpha = {
+        {"1","2","3","4","5","6","7","8","9","0","<-"},
+        {"Q","W","E","R","T","Y","U","I","O","P"},
+        {"A","S","D","F","G","H","J","K","L","OK"},
+        {"Aa","Z","X","C","V","B","N","M","-","_","."},
+    };
+    if (full) rowsAlpha[3].push_back("#+");
+    const std::vector<std::vector<std::string>> rowsSym = {
+        {"!","@","#","$","%","^","&","*","(",")","<-"},
+        {"~","`","+","=","/","\\","|","?",":",";"},
+        {"'","\"","{","}","[","]","<",">",",","OK"},
+        {"ABC","-","_",".","@","(",")","!","?","#+"},
+    };
+    bool symPage = false;
+    auto cur = [&]() -> const std::vector<std::vector<std::string>>& { return symPage ? rowsSym : rowsAlpha; };
+    const int ROWS = 4;
+    const int COLS = 12;
+    int cx = 0, cy = 0;
+    bool lower = false;
+    int result = -2; // 1 conferma, -1 annulla
+    const int POP_W = 560, POP_H = 380;
+    const int CW = 44, CH = 44;
+    int popX = (SCREEN_W - POP_W) / 2;
+    int popY = (SCREEN_H - POP_H) / 2;
+    uint32_t lastStickMs = 0;
+    auto move = [&](int dx, int dy) {
+        cy = (cy + dy + ROWS) % ROWS;
+        int n = (int)cur()[(size_t)cy].size();
+        if (cx >= n) cx = n - 1;
+        if (dx) cx = (cx + dx + n) % n;
+        markDirty();
+    };
+    auto press = [&]() {
+        const std::string k = cur()[(size_t)cy][(size_t)cx];
+        if (k == "Aa") lower = !lower;
+        else if (k == "#+" || k == "ABC") { symPage = !symPage; cx = 0; cy = 3; }
+        else if (k == "<-") { if (!text.empty()) text.pop_back(); }
+        else if (k == "OK") { if (!text.empty()) result = 1; }
+        else if ((int)text.size() < maxLen) {
+            char c = k[0];
+            if (std::isalpha((unsigned char)c) && lower) c = (char)std::tolower((unsigned char)c);
+            text.push_back(c);
+        }
+        markDirty();
+    };
+    while (result == -2) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            if (event.type == SDL_QUIT) result = -1;
+            if (event.type == SDL_CONTROLLERBUTTONDOWN) {
+                switch (event.cbutton.button) {
+                    case SDL_CONTROLLER_BUTTON_DPAD_UP:    move(0, -1); break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_DOWN:  move(0, 1); break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_LEFT:  move(-1, 0); break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: move(1, 0); break;
+                    case SDL_CONTROLLER_BUTTON_B:          press(); break;      // conferma
+                    case SDL_CONTROLLER_BUTTON_A:          result = -1; break;  // annulla
+                    case SDL_CONTROLLER_BUTTON_START:      if (!text.empty()) result = 1; break;
+                    default: break;
+                }
+            } else if (event.type == SDL_CONTROLLERAXISMOTION) {
+                uint32_t now = SDL_GetTicks();
+                if (now - lastStickMs > 180) {
+                    if (event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY) {
+                        if (event.caxis.value < -12000) { move(0, -1); lastStickMs = now; }
+                        else if (event.caxis.value > 12000) { move(0, 1); lastStickMs = now; }
+                    } else if (event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX) {
+                        if (event.caxis.value < -12000) { move(-1, 0); lastStickMs = now; }
+                        else if (event.caxis.value > 12000) { move(1, 0); lastStickMs = now; }
+                    }
+                }
+            }
+        }
+        dimScreen();
+        drawRoundRect(popX, popY, POP_W, POP_H, 16, T().panelBg);
+        drawRoundRectOutline(popX, popY, POP_W, POP_H, 16, T().cursor, 2);
+        drawTextCentered(title, popX + POP_W / 2, popY + 16, T().text, fontLarge_);
+        // Testo digitato con cursore.
+        std::string shown = (mask ? std::string(text.size(), '*') : text) + (((SDL_GetTicks() / 500) % 2) ? "_" : " ");
+        drawRoundRect(popX + 30, popY + 56, POP_W - 60, 40, 8, T().menuHighlight);
+        drawTextCentered(shown, popX + POP_W / 2, popY + 66, T().text, font_);
+        const int gx = popX + (POP_W - COLS * CW) / 2;
+        const int gy = popY + 116;
+        for (int r = 0; r < ROWS; r++) {
+            for (int c = 0; c < (int)cur()[(size_t)r].size(); c++) {
+                std::string k = cur()[(size_t)r][(size_t)c];
+                if (lower && k.size() == 1 && std::isalpha((unsigned char)k[0]))
+                    k[0] = (char)std::tolower((unsigned char)k[0]);
+                int x = gx + c * CW, y = gy + r * CH;
+                bool sel = (r == cy && c == cx);
+                drawRoundRect(x + 2, y + 2, CW - 4, CH - 4, 6, sel ? T().menuHighlight : T().panelBg);
+                drawRoundRectOutline(x + 2, y + 2, CW - 4, CH - 4, 6, sel ? T().cursor : T().textDim, sel ? 2 : 1);
+                drawTextCentered(k, x + CW / 2, y + 12, sel ? T().text : T().textDim, font_);
+            }
+        }
+        drawHintLineCentered(i18n::get(StrKey::ProfilePadHint), popX + POP_W / 2, popY + POP_H - 24, T().textDim);
+        SDL_RenderPresent(renderer_);
+        SDL_Delay(16);
+    }
+    markDirty();
+    return result == 1 ? text : std::string();
+}
+
+// Profilo giocatore: un solo nome per il dispositivo, chiesto la prima volta
+// che serve il sync (solo R36S/ZyperOS; su Switch si imposta dalla riga
+// Profilo). Switch: tastiera di sistema. R36S: tastiera a schermo (D-pad).
+bool UI::editProfile() {
+    std::string cur = Settings::profileName();
+    std::string name;
+#ifdef OH_LINUX
+    // R36S/ZyperOS: tastiera a schermo col D-pad.
+    name = promptTextPad(i18n::get(StrKey::ProfileKbHeader), cur, 10);
+    if (name.empty()) return false;
+#else
+    name = promptTextBlocking(i18n::get(StrKey::ProfileKbHeader), cur, 10);
+    // Solo lettere/numeri: finisce nel nome file sull'hub.
+    std::string clean;
+    for (unsigned char ch : name)
+        if (std::isalnum(ch) && clean.size() < 10) clean.push_back((char)ch);
+    name = clean;
+    if (name.empty()) return false;
+#endif
+    Settings::setProfileName(name);
+    DebugLog::line("profilo: impostato '%s' (era '%s')", name.c_str(), cur.c_str());
+    markDirty();
+    return true;
+}
+
+bool UI::ensureProfile() {
+    if (!Settings::profileName().empty()) return true;
+#ifndef OH_LINUX
+    return true; // Switch: nessuna richiesta automatica (resta OT/TID)
+#else
+    return editProfile();
+#endif
 }
 
 // Overlay con 3 grossi bottoni arrotondati (stesso stile Trade/Bank).
@@ -1966,6 +2189,8 @@ bool UI::writeNativeSwitchSave(const std::string& srcFile, GameType gtype) {
 }
 
 void UI::remoteSyncTestRow() {
+    // Primo sync: chiede il profilo giocatore (annulla = niente sync).
+    if (!ensureProfile()) return;
     std::string title = i18n::get(StrKey::DevSyncTitle);
     bool netReady = false;
     if (!runWithConnecting([&]() { netReady = updateNetEnsureReady(); })) return;
@@ -2152,6 +2377,48 @@ void UI::remoteSyncTestRow() {
                            pr.isNative ? "SW" : "ROM");
         }
         giPtr = &gameInfo(c.type);
+        // Prima di chiedere COSA fare, se le due copie differiscono mostra il
+        // confronto affiancato (OT, Pokedex, ore di gioco, data): senza, "invia
+        // o ricevi?" e' una scelta alla cieca. Solo file leggibili (non il
+        // marker del save Switch nativo) e solo il giocatore locale.
+        if (c.hasLocal && c.hasRemoteSave && c.playerIsLocal &&
+            c.localPath.rfind("save:/", 0) != 0 && !syncSameSha(c.localPath, c.remoteSaveSha)) {
+            showWorking(i18n::get(StrKey::DevSyncChecking));
+            std::string cmpTmp = tmpDir + std::string(giPtr->gameTag) + "_cmp.tmp";
+            std::string cmpErr;
+            if (remoteSyncDownload(host, token, c.remoteSavePath, cmpTmp, cmpErr)) {
+                SaveFingerprint lf = syncFingerprintFile(c.localPath, c.type);
+                SaveFingerprint rf = syncFingerprintFile(cmpTmp, c.type);
+                std::remove(cmpTmp.c_str());
+                FpVerdict v = syncCompareFp(lf, rf);
+                if (v != FpVerdict::Equal) {
+                    struct stat cst;
+                    long long lm = (stat(c.localPath.c_str(), &cst) == 0) ? (long long)cst.st_mtime : 0;
+                    SyncSideInfo li, ri;
+                    li.trainer = lf.ot; li.playTimeSeconds = lf.playSeconds;
+                    li.dexCaught = lf.dexCaught; li.dexTotal = lf.dexTotal;
+                    li.dexSupported = lf.dexCaught >= 0; li.modifiedUnix = lm;
+                    ri.trainer = rf.ot; ri.playTimeSeconds = rf.playSeconds;
+                    ri.dexCaught = rf.dexCaught; ri.dexTotal = rf.dexTotal;
+                    ri.dexSupported = rf.dexCaught >= 0; ri.modifiedUnix = c.remoteSaveModifiedUnix;
+                    bool newer;
+                    const char* crit;
+                    if (v == FpVerdict::DifferentPlayer) {
+                        newer = false; crit = StrKey::SyncCriterionPlayer;
+                    } else if (lf.playSeconds >= 0 && rf.playSeconds >= 0 && lf.playSeconds != rf.playSeconds) {
+                        newer = rf.playSeconds > lf.playSeconds; crit = StrKey::DevSyncCriterionPlaytime;
+                    } else if (lf.dexCaught >= 0 && rf.dexCaught >= 0 && lf.dexCaught != rf.dexCaught) {
+                        newer = rf.dexCaught > lf.dexCaught; crit = StrKey::DevSyncCriterionDex;
+                    } else {
+                        newer = c.remoteSaveModifiedUnix > lm; crit = StrKey::DevSyncCriterionMtime;
+                    }
+                    if (!showSyncCompareDialog(giPtr->displayName, li, ri, newer, crit))
+                        continue; // annullato -> torna al picker
+                }
+            } else {
+                DebugLog::line("remote sync: confronto pre-azione, download fallito: %s", cmpErr.c_str());
+            }
+        }
         action = pickRemoteSyncAction(c);
         if (action < 0) continue; // B nei bottoni -> torna al picker
         break;
@@ -2235,7 +2502,12 @@ void UI::remoteSyncTestRow() {
             struct stat st2;
             if (stat(cand.c_str(), &st2) == 0 && S_ISREG(st2.st_mode)) return cand;
         }
-        return std::string();
+        // ROM non accanto al save (ZyperOS: save in Saves/, ROM in
+        // Roms/<sistema>/; dArkOS con save RetroArch in saves/<sys>/): cerca
+        // nella cartella ROM del sistema. Senza questo il save ricevuto veniva
+        // rinominato col nome della ROM dell'hub ("Ruby.srm") e l'emulatore
+        // non lo trovava piu'.
+        return Emulator::findRomForSave(savePath, type);
     };
     // Costruisci il path remoto del save facendo combaciare esattamente il base con la ROM
     // Se il locale e' un marker save:/ non usare il suo base (es. "FireRed_i"):

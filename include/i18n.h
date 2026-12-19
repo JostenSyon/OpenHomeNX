@@ -305,6 +305,13 @@ namespace StrKey {
     constexpr const char* LaunchGameTitle         = "launch_game_title";
     constexpr const char* LaunchGameConfirm       = "launch_game_confirm";
     constexpr const char* LaunchGameFailed        = "launch_game_failed";
+    constexpr const char* LaunchZyperNote         = "launch_zyperos_note";
+    constexpr const char* ProfileRow              = "profile_row";
+    constexpr const char* ProfilePickTitle        = "profile_pick_title";
+    constexpr const char* SetEmuZyper             = "set_emu_zyperos";
+    constexpr const char* DevSyncChecking         = "devsync_checking";
+    constexpr const char* ProfileKbHeader         = "profile_kb_header";
+    constexpr const char* ProfilePadHint          = "profile_pad_hint";
     constexpr const char* LaunchGameButton        = "launch_game_button";
     constexpr const char* LauncherInstallConfirm  = "launcher_install_confirm";
     constexpr const char* LauncherInstallOk       = "launcher_install_ok";
@@ -468,6 +475,7 @@ namespace StrKey {
     constexpr const char* JobCancelling        = "job_cancelling";
     constexpr const char* UpdateTitle          = "update_title";
     constexpr const char* UpdateNetOff         = "update_net_off";
+    constexpr const char* UpdateZyperNote      = "update_zyperos_note";
     constexpr const char* UpdateContacting     = "update_contacting";
     constexpr const char* UpdateUnreachable    = "update_unreachable";
     constexpr const char* UpdateAvailNetTitle  = "update_avail_net_title";

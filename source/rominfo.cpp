@@ -350,6 +350,7 @@ bool planRename(const std::string& romPath, RenamePlan& out) {
     out.moves.push_back({romPath, join(canon, out.ext)});
     static const char* kAssoc[] = {".sav", ".srm", ".dsv", ".state", ".state.auto", ".rtc", ".bak"};
     for (const char* e : kAssoc) {
+        if (out.ext == e) continue; // gia' in lista: un secondo move fallirebbe e bloccherebbe i seguenti (.rtc)
         std::string src = join(out.oldBase, e);
         std::ifstream t(src, std::ios::binary);
         if (t.good()) out.moves.push_back({src, join(canon, e)});
@@ -542,6 +543,23 @@ static size_t levDist(const std::string& a, const std::string& b) {
 // match fuzzy del nome file contro kCanon (tutte le lingue del gioco,
 // segmento "(Italy)" escluso). Accettata solo se NETTA e univoca
 // (>= 0.80 e stacco >= 0.05 dal secondo): mai rinominare alla cieca.
+// Solo il gioco (byte del save, poi nome): non richiede che la lingua sia
+// certa. Serve a risalire al sistema (gb/gbc/gba) di un save senza ROM.
+bool saveGameKey(const std::string& path, std::string& game) {
+    size_t slash = path.find_last_of('/');
+    std::string file = (slash == std::string::npos) ? path : path.substr(slash + 1);
+    GameType g;
+    if (detectGen1Version(file, path, g) || detectGen2Version(file, path, g)) {
+        game = gameKeyForType(g);
+        return !game.empty();
+    }
+    if (remoteSyncGuessGameFromName(file, g)) {
+        game = gameKeyForType(g);
+        return !game.empty();
+    }
+    return false;
+}
+
 static bool detectOrphanSaveGameLang(const std::string& file, const std::string& full,
                                      std::string& gameKey, std::string& lang) {
     GameType g;
@@ -623,6 +641,7 @@ static bool planRenameOrphanSave(const std::string& savePath, RenamePlan& out) {
     // Associati stesso basename (.state/.rtc/...), come planRename.
     static const char* kAssoc[] = {".sav", ".srm", ".dsv", ".state", ".state.auto", ".rtc", ".bak"};
     for (const char* e : kAssoc) {
+        if (out.ext == e) continue; // gia' in lista: un secondo move fallirebbe e bloccherebbe i seguenti (.rtc)
         std::string src = join(out.oldBase, e);
         std::ifstream t(src, std::ios::binary);
         if (t.good()) out.moves.push_back({src, join(canon, e)});

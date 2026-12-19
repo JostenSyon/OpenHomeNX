@@ -1,6 +1,7 @@
 #include "import_paths.h"
 #include "path_utils.h"
 #include "retroarch_cfg.h"
+#include "platform_env.h"
 #include <fstream>
 #include <sys/stat.h>
 
@@ -43,8 +44,11 @@ std::vector<ImportPathEntry> loadImportPaths(const std::string& basePath) {
     // accanto alle ROM. Se il file import_paths.cfg le gia' elenca, niente
     // doppioni. Le cartelle inesistenti vengono ignorate da scanImportPaths.
     {
-        const char* kRomsDirs[] = { "/roms/gba", "/roms/gbc", "/roms/gb" };
-        for (const char* d : kRomsDirs) {
+        // Cartelle ROM per sistema (dArkOS: /roms/gba..., ZyperOS:
+        // /mnt/SDCARD/Roms/Game Boy Advance...). Senza '/' finale.
+        for (const char* sys : { "gba", "gbc", "gb" }) {
+            std::string d = PlatformEnv::romDirForSys(sys);
+            d.pop_back();
             bool present = false;
             for (const auto& e : out)
                 if (e.path == d) { present = true; break; }

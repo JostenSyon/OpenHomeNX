@@ -277,7 +277,7 @@
     "cleargalcache_body": "下次打开每个游戏时，强制从存档重新生成画廊预览卡片（队伍、图鉴、游戏时长）。不会修改游戏本身的任何内容。继续吗？",
     "cleargalcache_done": "画廊缓存已清除。",
     "scraper_boxart_title": "更新封面 (ROM)",
-    "scraper_boxart_done": "封面: 找到 {0}/{1}。",
+    "scraper_boxart_done": "完成！找到 {0}/{1} 个封面。\n按任意键关闭。",
     "scraper_boxart_offline": "网络不可用: 仅使用本地封面。",
     "scraper_boxart_clear": "清除封面缓存",
     "scraper_boxart_clear_body": "删除已下载/复制的2D封面。恢复合成磁贴（logo + 背景）。继续吗？",
@@ -317,5 +317,13 @@
     "extract_wp_done": "已从{1}个ROM安装{0}张壁纸。",
     "extract_wp_none": "ROM中没有壁纸。",
     "wp_picker_title": "箱子壁纸",
-    "devsync_other_player": "此存档属于另一位玩家（{0}），不会被自动覆盖。"
+    "devsync_other_player": "此存档属于另一位玩家（{0}），不会被自动覆盖。",
+    "launch_zyperos_note": "在 ZyperOS 上，游戏需从 ZyperOS 菜单启动。请退出 OpenHomeNX，然后在那里启动游戏。",
+    "update_zyperos_note": "在 ZyperOS 上，OpenHomeNX 通过 R36S Store 更新。",
+    "profile_row": "个人档案",
+    "profile_pick_title": "谁在玩？请选择你的档案",
+    "profile_kb_header": "档案名称（字母和数字）",
+    "profile_pad_hint": "方向键:移动  B:输入  X:删除  Start:确定  A:取消",
+    "set_emu_zyperos": "由 ZyperOS 管理",
+    "devsync_checking": "正在比较存档…"
 }

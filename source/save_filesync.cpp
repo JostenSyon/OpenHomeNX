@@ -13,6 +13,7 @@
 
 #ifdef OH_LINUX
 #include "retroarch_cfg.h"
+#include "platform_env.h"
 #include "debug_log.h"
 #include "md5.h"
 
@@ -180,6 +181,13 @@ bool ensureDir(const std::string& path) {
 } // namespace
 
 void syncRomsSavesToRetroarch() {
+    // ZyperOS: i save vivono solo in Saves/ (piatta, tutti i sistemi): non c'e'
+    // una seconda sede da riallineare e la direzione "solo RA" copierebbe i
+    // save di ogni sistema dentro ogni cartella ROM. Niente da fare.
+    if (PlatformEnv::isZyperOS()) {
+        DebugLog::line("save sync: ZyperOS, save solo in Saves/: no-op");
+        return;
+    }
     std::string raDir = retroarchSaveDir();
     if (raDir.empty()) {
         DebugLog::line("save sync: savefile_directory non impostata, save accanto alle ROM: no-op");
@@ -187,8 +195,8 @@ void syncRomsSavesToRetroarch() {
     }
     static const char* kSystems[] = {"gba", "gbc", "gb"};
     for (const char* sys : kSystems) {
-        std::string romDir = std::string("/roms/") + sys + "/";
-        std::string raSub = raDir + sys + "/"; // layout osservato: saves/gba/...
+        std::string romDir = PlatformEnv::romDirForSys(sys);
+        std::string raSub = retroarchSaveDirForSys(sys); // layout osservato: saves/gba/...
         char hosts[256];
         std::snprintf(hosts, sizeof(hosts), "save sync: sistema %s: rom=%s ra=%s", sys,
                       romDir.c_str(), raSub.c_str());

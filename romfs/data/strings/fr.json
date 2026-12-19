@@ -277,7 +277,7 @@
     "cleargalcache_body": "Force la reconstruction des fiches d'aperçu de la Galerie (équipe, Pokédex, temps de jeu) à partir des sauvegardes à la prochaine ouverture de chaque jeu. Rien n'est modifié dans les jeux eux-mêmes. Continuer ?",
     "cleargalcache_done": "Cache de la Galerie vidé.",
     "scraper_boxart_title": "Mettre à jour les boxarts (ROM)",
-    "scraper_boxart_done": "Boxarts : {0}/{1} trouvées.",
+    "scraper_boxart_done": "Terminé ! {0} jaquettes trouvées sur {1}.\nAppuie sur un bouton pour fermer.",
     "scraper_boxart_offline": "Réseau indisponible : seules les pochettes locales sont utilisées.",
     "scraper_boxart_clear": "Vider le cache des boxarts",
     "scraper_boxart_clear_body": "Supprime les pochettes 2D téléchargées/copiées. Les tuiles composées (logo + fond) reviennent. Continuer ?",
@@ -317,5 +317,13 @@
     "extract_wp_done": "Installés {0} fonds depuis {1} ROM(s).",
     "extract_wp_none": "Aucun fond trouvé dans les ROMs.",
     "wp_picker_title": "Fonds des boîtes",
-    "devsync_other_player": "Cette sauvegarde appartient à un autre joueur ({0}). Elle n'est jamais écrasée automatiquement."
+    "devsync_other_player": "Cette sauvegarde appartient à un autre joueur ({0}). Elle n'est jamais écrasée automatiquement.",
+    "launch_zyperos_note": "Sous ZyperOS, les jeux se lancent depuis le menu de ZyperOS. Quittez OpenHomeNX et lancez le jeu depuis là.",
+    "update_zyperos_note": "Sous ZyperOS, OpenHomeNX se met à jour depuis R36S Store.",
+    "profile_row": "Profil",
+    "profile_pick_title": "Qui joue ? Choisissez votre profil",
+    "profile_kb_header": "Votre nom de profil (lettres et chiffres)",
+    "profile_pad_hint": "D-pad : déplacer   B : saisir   X : effacer   Start : OK   A : annuler",
+    "set_emu_zyperos": "Géré par ZyperOS",
+    "devsync_checking": "Comparaison des sauvegardes…"
 }

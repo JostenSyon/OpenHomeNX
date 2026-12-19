@@ -277,7 +277,7 @@
     "cleargalcache_body": "次に各ゲームを開いたときに、ギャラリーのプレビューカード(手持ち、図鑑、プレイ時間)をセーブデータから再構築します。ゲーム本体には影響しません。続けますか?",
     "cleargalcache_done": "ギャラリーキャッシュを消去しました。",
     "scraper_boxart_title": "ボックスアートを更新 (ROM)",
-    "scraper_boxart_done": "ボックスアート: {0}/{1} 件見つかりました。",
+    "scraper_boxart_done": "完了！ {0}/{1} 件見つかりました。\nボタンを押して閉じる。",
     "scraper_boxart_offline": "ネットワーク利用不可: ローカルカバーのみ使用します。",
     "scraper_boxart_clear": "ボックスアートキャッシュを消去",
     "scraper_boxart_clear_body": "ダウンロード/コピーした2Dカバーを削除します。合成タイル(ロゴ+背景)に戻ります。続けますか?",
@@ -317,5 +317,13 @@
     "extract_wp_done": "{1}個のROMから{0}枚インストール。",
     "extract_wp_none": "ROMに壁紙がありません。",
     "wp_picker_title": "ボックス壁紙",
-    "devsync_other_player": "このセーブデータは別のプレイヤー（{0}）のものです。自動で上書きされることはありません。"
+    "devsync_other_player": "このセーブデータは別のプレイヤー（{0}）のものです。自動で上書きされることはありません。",
+    "launch_zyperos_note": "ZyperOSでは、ゲームはZyperOSのメニューから起動します。OpenHomeNXを終了して、そこからゲームを起動してください。",
+    "update_zyperos_note": "ZyperOSでは、OpenHomeNXはR36S Storeから更新します。",
+    "profile_row": "プロフィール",
+    "profile_pick_title": "だれが遊びますか？プロフィールを選んでください",
+    "profile_kb_header": "プロフィール名（英数字）",
+    "profile_pad_hint": "十字キー:移動  B:入力  X:削除  Start:決定  A:キャンセル",
+    "set_emu_zyperos": "ZyperOSが管理",
+    "devsync_checking": "セーブを比較中…"
 }

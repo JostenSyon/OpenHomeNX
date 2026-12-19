@@ -1,6 +1,7 @@
 #include "ui.h"
 #include "path_utils.h"
 #include "retroarch_cfg.h"
+#include "platform_env.h"
 #include "ui_util.h"
 #include "i18n.h"
 #include "crypto_engine.h"
@@ -678,9 +679,13 @@ void UI::refreshFolderEntries() {
         // .config sono nascoste nel listing: senza scorciatoia non ci arrivi).
 #ifdef OH_LINUX
         folderEntries_.push_back({"/", true});
-        folderEntries_.push_back({"/roms/", true});
-        folderEntries_.push_back({"/home/ark/", true});
-        {
+        if (PlatformEnv::isZyperOS()) {
+            // ZyperOS: ROM e save stanno sulla SD, non in /roms e /home/ark.
+            folderEntries_.push_back({PlatformEnv::romsRoot(), true});
+            folderEntries_.push_back({PlatformEnv::zyperSavesDir(), true});
+        } else {
+            folderEntries_.push_back({"/roms/", true});
+            folderEntries_.push_back({"/home/ark/", true});
             std::string raDir = retroarchSaveDir();
             if (!raDir.empty() && raDir != "/roms/" && raDir != "/home/ark/")
                 folderEntries_.push_back({raDir, true});
@@ -3783,7 +3788,13 @@ void UI::requestLaunchGame(bool& running) {
     }
 
     ensureMgbaChecked();
-    if (mgbaPath_.empty()) return;
+    if (mgbaPath_.empty()) {
+        // ZyperOS: nessun emulatore avviabile da qui, lo si dice invece di
+        // restare muti (altrove "nessun emulatore" e' solo un tasto nascosto).
+        if (PlatformEnv::isZyperOS())
+            showMessageAndWait(i18n::get(StrKey::LaunchGameTitle), i18n::get(StrKey::LaunchZyperNote));
+        return;
+    }
     int occ = importedOccurrence(gameSelCursor_);
     // Fallback cross-occorrenza: il launch e' del gioco, non del save
     // (vedi importedRomPathForLaunch).

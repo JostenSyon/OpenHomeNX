@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "platform_env.h"
 #include "ui_util.h"
 #include "i18n.h"
 #include "crypto_engine.h"
@@ -346,21 +347,35 @@ static int settingsTabMove(int cat, int d) {
     return settingsTabOrder((settingsTabPos(cat) + d + 8) % 8);
 }
 
+// Cat 3 (Dati): righe VISIBILI -> id logico. Unica fonte per count/label/
+// value/activate/slider. Su R36S "Banche esterne"/"Cerca altre banche locali"
+// (8,9) non servono; su ZyperOS le cartelle (0) sono fisse.
+static std::vector<int> dataRowList() {
+    std::vector<int> v;
+#ifdef OH_LINUX
+    const int total = 8; // 0..7 (8 e 9 nascoste)
+#else
+    const int total = 13;
+#endif
+    for (int i = 0; i < total; i++) {
+#ifdef OH_LINUX
+        if (PlatformEnv::isZyperOS() && i == 0) continue;
+#endif
+        v.push_back(i);
+    }
+    return v;
+}
+static int dataRowAt(int row) {
+    std::vector<int> v = dataRowList();
+    if (row < 0 || row >= (int)v.size()) return v.empty() ? 1 : v.back();
+    return v[(size_t)row];
+}
 int UI::settingsRowCount(int cat) const {
     switch (cat) {
         case 0: return 1; // Utente predefinito
         case 1: return (int)apShownList().size(); // vedi appearanceRowList: unica fonte di verita'
         case 2: return sysConfirmRow() + 1; // Core [+ Launcher solo Switch] [+ Emulatore] + Conferma uscita
-        case 3:
-            // Cartelle, Scansiona, Max, Pulisci backup, Rinomina, Aggiorna e
-            // Pulisci boxart, Mostra ROM [+ FRLG x3 solo Switch], Cerca
-            // altre banche locali + Banche esterne scrivibili (ultime due
-            // righe su entrambe le piattaforme, in quest'ordine).
-#ifdef OH_LINUX
-            return 10;
-#else
-            return 13;
-#endif
+        case 3: return (int)dataRowList().size(); // vedi dataRowList()
         case 4: {
             // Sorgente/edit custom solo con debug: l'utente normale resta su GitHub.
             // Modifica compare solo a sorgente custom ATTIVA (sendAvailable):
@@ -398,7 +413,7 @@ static std::vector<int> syncRowList(bool manual, bool paired) {
 // Tag visualizzato -> logico con guardia (come devRowAt): la lista
 // disegnata puo' essere quella congelata in transizione.
 static int syncRowAt(const std::vector<int>& v, int row) {
-    if (v.empty()) return 7; // difensivo: Dispositivo
+    if (v.empty()) return 5; // difensivo: Dispositivo
     if (row < 0) return v.front();
     if (row >= (int)v.size()) return v.back();
     return v[(size_t)row];
@@ -458,6 +473,7 @@ std::string UI::settingsRowLabel(int cat, int row) const {
         return i18n::get(StrKey::SetDefaultEmulator);
     }
     if (cat == 3) {
+        row = dataRowAt(row);
         if (row == 0) return i18n::get(StrKey::SetSavePaths);
         if (row == 1) return i18n::get(StrKey::SetScan);
         if (row == 2) return i18n::get(StrKey::SetBackupMax);
@@ -525,6 +541,11 @@ std::string UI::settingsRowLabel(int cat, int row) const {
 }
 std::string UI::settingsRowValue(int cat, int row) {
     if (cat == 0) {
+#ifdef OH_LINUX
+        // R36S/ZyperOS: il "profilo" e' il nome giocatore del sync.
+        std::string pn = Settings::profileName();
+        return pn.empty() ? i18n::get(StrKey::SetUserAsk) : pn;
+#endif
         std::string want = readDefaultUser(basePath_);
         if (want.empty()) return i18n::get(StrKey::SetUserAsk);
         return want;
@@ -559,12 +580,14 @@ std::string UI::settingsRowValue(int cat, int row) {
         // La riga compare solo se rilevato: su R36S findMgba() trova
         // retroarch (lanciato poi col core mgba), quindi si mostra
         // RetroArch e non mGBA per non confondere.
+        if (PlatformEnv::isZyperOS()) return i18n::get(StrKey::SetEmuZyper);
         return "RetroArch (mgba)"; // riga info: emulatore rilevato, nessuna azione
 #else
         return "mGBA"; // riga info: unico emulatore supportato per ora
 #endif
     }
     if (cat == 3) {
+        row = dataRowAt(row);
         if (row == 0) {
             int on = 0;
             for (auto& e : importPaths_)
@@ -1357,6 +1380,10 @@ void UI::settingsRowActivate(int cat, int row, int dir, bool& running) {
     if (row < 0) row = 0;
     if (row >= n) row = n - 1; // cursore stale dopo cambio conteggio (es. debug off)
     if (cat == 0) {
+#ifdef OH_LINUX
+        editProfile(); // tastiera a schermo
+        return;
+#endif
         // Utente predefinito: [Chiedi, ...profili]. Salva nickname, vuoto = chiedi.
         std::vector<std::string> opts = {""};
         for (auto& p : account_.profiles()) opts.push_back(p.nickname);
@@ -1461,6 +1488,7 @@ void UI::settingsRowActivate(int cat, int row, int dir, bool& running) {
             Settings::setConfirmExit(!Settings::confirmExit());
         } // Emulatore predefinito (ghost compresa): riga info, nessuna azione
     } else if (cat == 3) {
+        row = dataRowAt(row);
         if (row == 0) {
             // Stessa lista del menu + (Import): toggle/rimuovi percorsi.
             showSettings_ = false;
@@ -1645,9 +1673,19 @@ void UI::settingsRowActivate(int cat, int row, int dir, bool& running) {
             beginTextInput(TextInputPurpose::EditSyncHost);
 #endif
         } else if (l == 3) {
+#ifdef OH_LINUX
+            { std::string t = promptTextPad(i18n::get(StrKey::SyncUserHdr), Settings::remoteSyncUser(), 63, true, false);
+              if (!t.empty()) { Settings::setRemoteSyncUser(t); DebugLog::line("settings: sync user (pad) -> %s", t.c_str()); } }
+#else
             beginTextInput(TextInputPurpose::EditSyncUser);
+#endif
         } else if (l == 4) {
+#ifdef OH_LINUX
+            { std::string t = promptTextPad(i18n::get(StrKey::SyncPassHdr), "", 63, true, true);
+              if (!t.empty()) { Settings::setRemoteSyncPass(t); DebugLog::line("settings: sync pass (pad) cambiata"); } }
+#else
             beginTextInput(TextInputPurpose::EditSyncPass);
+#endif
         } else if (l == 5) {
             // Dispositivo: un'unica riga che connette. Associato: mostra
             // l'istanza, niente azione (c'e' Dissocia sotto). Libero in
@@ -2017,7 +2055,7 @@ void UI::drawSettingsPopup() {
         }
     }
     // Footer contestuale: se la riga focalizzata è uno slider, mostra hint con Stick ←/→
-    bool _isSlider = !setFocusLeft_ && ((setCat_ == 1 && appearanceRowAt(apShownList(), setRow_) == 3) || (setCat_ == 3 && setRow_ == 2) ||
+    bool _isSlider = !setFocusLeft_ && ((setCat_ == 1 && appearanceRowAt(apShownList(), setRow_) == 3) || (setCat_ == 3 && dataRowAt(setRow_) == 2) ||
         (setCat_ == 5 && devRowAt(devShownList(), setRow_) == DevRow::ProbeTimeout));
     const char* _footKey = _isSlider ? StrKey::SetFooterSlider : StrKey::SetFooter;
     std::string _foot = i18n::get(_footKey);
@@ -2035,7 +2073,7 @@ void UI::drawSettingsPopup() {
 
 void UI::handleSettingsInput(const SDL_Event& event, bool& running) {
     auto _isSliderRow = [&](int cat, int row) -> bool {
-        if ((cat == 1 && appearanceRowAt(apShownList(), row) == 3) || (cat == 3 && row == 2))
+        if ((cat == 1 && appearanceRowAt(apShownList(), row) == 3) || (cat == 3 && dataRowAt(row) == 2))
             return true;
         // Slider probe: dispatch per tag (le righe dev si spostano con le ghost).
         if (cat == 5 && devRowAt(devShownList(), row) == DevRow::ProbeTimeout) return true;
